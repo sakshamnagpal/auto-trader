@@ -1,0 +1,212 @@
+"""Core contracts shared across the system.
+
+Every object that crosses a module boundary is defined here. Agents emit these,
+the risk engine consumes them, and RunState carries them through the graph.
+Change this file first, then the nodes that use it (ADR 0002).
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from decimal import Decimal
+from enum import StrEnum
+from typing import Annotated, Literal
+
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
+
+
+def _require_tz(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        raise ValueError("datetime must be timezone-aware")
+    return value
+
+
+AwareDatetime = Annotated[datetime, AfterValidator(_require_tz)]
+Ticker = Annotated[str, Field(min_length=1, max_length=12, pattern=r"^[A-Z0-9.]+$")]
+
+
+class Contract(BaseModel):
+    """Base for all contracts: immutable, strict about unknown fields."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+# ---------------------------------------------------------------- signals
+
+
+class Materiality(StrEnum):
+    LOW = "low"
+    MEDIUM = "medium"
+    HIGH = "high"
+
+
+class QuantSignal(Contract):
+    signal_id: str
+    ticker: Ticker
+    as_of: AwareDatetime
+    name: str
+    value: float
+
+
+class EventSignal(Contract):
+    signal_id: str
+    ticker: Ticker
+    as_of: AwareDatetime
+    source_ids: tuple[str, ...] = Field(min_length=1)
+    sentiment: float = Field(ge=-1.0, le=1.0)
+    materiality: Materiality
+    category: str
+    summary: str = Field(max_length=400)
+    model_id: str
+
+
+class FundamentalSignal(Contract):
+    signal_id: str
+    ticker: Ticker
+    as_of: AwareDatetime
+    stance: Literal["positive", "neutral", "negative"]
+    thesis: str = Field(max_length=1200)
+    model_id: str
+
+
+# ---------------------------------------------------------------- decisions
+
+
+class Side(StrEnum):
+    BUY = "BUY"
+    SELL = "SELL"
+
+
+class OrderProposal(Contract):
+    """Output of the Portfolio Manager. Never executable on its own."""
+
+    proposal_id: str
+    ticker: Ticker
+    side: Side
+    quantity: int = Field(gt=0)
+    order_type: Literal["LIMIT"] = "LIMIT"
+    limit_price: Decimal = Field(gt=0)
+    confidence: float = Field(ge=0.0, le=1.0)
+    rationale: str = Field(min_length=20, max_length=2000)
+    signal_ids: tuple[str, ...] = Field(min_length=1)
+
+
+class Review(Contract):
+    """Output of the Risk Reviewer. It can veto; it cannot approve or modify."""
+
+    proposal_id: str
+    vetoed: bool
+    reason: str
+
+
+class RiskReasonCode(StrEnum):
+    APPROVED = "APPROVED"
+    KILL_SWITCH = "KILL_SWITCH"
+    DRAWDOWN_HALT = "DRAWDOWN_HALT"
+    DAILY_LOSS_HALT = "DAILY_LOSS_HALT"
+    RESTRICTED = "RESTRICTED"
+    NOT_IN_UNIVERSE = "NOT_IN_UNIVERSE"
+    MAX_ORDERS = "MAX_ORDERS"
+    PRICE_DEVIATION = "PRICE_DEVIATION"
+    INSUFFICIENT_CASH = "INSUFFICIENT_CASH"
+    MAX_POSITION = "MAX_POSITION"
+    MAX_SECTOR = "MAX_SECTOR"
+    MAX_POSITIONS = "MAX_POSITIONS"
+    LIQUIDITY = "LIQUIDITY"
+    SHORT_NOT_ALLOWED = "SHORT_NOT_ALLOWED"
+
+
+class RiskVerdict(Contract):
+    verdict_id: str
+    proposal_id: str
+    approved: bool
+    reason_code: RiskReasonCode
+    detail: str = ""
+
+
+# ---------------------------------------------------------------- execution
+
+
+class OrderStatus(StrEnum):
+    PENDING_APPROVAL = "PENDING_APPROVAL"
+    SUBMITTED = "SUBMITTED"
+    PARTIALLY_FILLED = "PARTIALLY_FILLED"
+    FILLED = "FILLED"
+    CANCELLED = "CANCELLED"
+    REJECTED = "REJECTED"
+    EXPIRED = "EXPIRED"
+
+
+class Order(Contract):
+    client_order_id: str
+    verdict_id: str
+    ticker: Ticker
+    side: Side
+    quantity: int = Field(gt=0)
+    limit_price: Decimal = Field(gt=0)
+    status: OrderStatus
+
+
+class Fill(Contract):
+    client_order_id: str
+    quantity: int = Field(gt=0)
+    price: Decimal = Field(gt=0)
+    fees: Decimal = Field(ge=0)
+    filled_at: AwareDatetime
+
+
+# ---------------------------------------------------------------- portfolio
+
+
+class Position(Contract):
+    ticker: Ticker
+    quantity: int
+    avg_cost: Decimal
+    sector: str | None = None
+
+
+class PortfolioSnapshot(Contract):
+    as_of: AwareDatetime
+    cash: Decimal
+    positions: tuple[Position, ...] = ()
+    equity: Decimal
+    peak_equity: Decimal
+    daily_pnl: Decimal
+
+
+# ---------------------------------------------------------------- run state
+
+
+class TraceEvent(Contract):
+    at: AwareDatetime
+    node: str
+    event: str
+    detail: dict[str, str] = Field(default_factory=dict)
+
+
+class RunState(BaseModel):
+    """The single shared state passed between graph nodes (ADR 0002).
+
+    Not frozen: nodes return updated copies via model_copy(update=...).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    run_id: str
+    as_of: AwareDatetime
+    mode: Literal["paper", "live"] = "paper"
+    approval_mode: bool = True
+    universe: tuple[Ticker, ...] = ()
+    quality_passed: bool | None = None
+    quant_signals: tuple[QuantSignal, ...] = ()
+    event_signals: tuple[EventSignal, ...] = ()
+    fundamental_signals: tuple[FundamentalSignal, ...] = ()
+    portfolio: PortfolioSnapshot | None = None
+    proposals: tuple[OrderProposal, ...] = ()
+    reviews: tuple[Review, ...] = ()
+    verdicts: tuple[RiskVerdict, ...] = ()
+    orders: tuple[Order, ...] = ()
+    fills: tuple[Fill, ...] = ()
+    traces: tuple[TraceEvent, ...] = ()
+    cost_aud: Decimal = Decimal("0")
+    aborted_reason: str | None = None

@@ -1,0 +1,10 @@
+# Replace REPO_OWNER with your GitHub username (scripts/bootstrap_github.py does this for you).
+# Paths below require human approval when branch protection enables "Require review from Code Owners".
+
+*                         @REPO_OWNER
+/src/trader/risk/         @REPO_OWNER
+/src/trader/execution/    @REPO_OWNER
+/config/limits.yaml       @REPO_OWNER
+/.github/                 @REPO_OWNER
+/CLAUDE.md                @REPO_OWNER
+/specs/                   @REPO_OWNER

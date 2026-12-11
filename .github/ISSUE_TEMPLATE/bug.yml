@@ -1,0 +1,19 @@
+name: Bug or run anomaly
+description: A defect, failed run or anomaly (the ops agent uses this too)
+labels: ["type:bug"]
+body:
+  - type: input
+    id: run
+    attributes:
+      label: Run id (if from a run)
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened and what was expected
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence
+      description: Log lines, trace ids, screenshots. Never paste secrets.

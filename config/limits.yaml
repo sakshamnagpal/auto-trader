@@ -1,0 +1,13 @@
+# Risk limits. HUMAN-OWNED: change only via a PR approved by the code owner.
+# Fractions are of current equity unless stated.
+
+max_position_pct: 0.10
+max_sector_pct: 0.30
+max_open_positions: 15
+max_orders_per_day: 10
+daily_loss_halt_pct: 0.02
+drawdown_halt_pct: 0.10
+max_price_deviation_pct: 0.03
+max_adv_participation_pct: 0.01
+long_only: true
+restricted_tickers: []

@@ -1,0 +1,63 @@
+[project]
+name = "auto-trader"
+version = "0.1.0"
+description = "Agentic paper-trading system: LLM agents propose, a deterministic risk engine disposes."
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "pydantic>=2.7",
+    "pydantic-settings>=2.3",
+    "pyyaml>=6.0",
+    "structlog>=24.1",
+]
+
+[project.optional-dependencies]
+dev = [
+    "ruff>=0.6",
+    "mypy>=1.11",
+    "pytest>=8.2",
+    "hypothesis>=6.100",
+    "import-linter>=2.0",
+    "types-PyYAML>=6.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/trader", "config"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "RUF", "DTZ"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+plugins = ["pydantic.mypy"]
+mypy_path = "src"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.importlinter]
+root_packages = ["trader"]
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "Risk and execution never depend on LLM code"
+type = "forbidden"
+source_modules = ["trader.risk", "trader.execution"]
+forbidden_modules = ["trader.agents", "trader.graph", "anthropic", "langchain", "langgraph"]
+allow_indirect_imports = false
+
+[[tool.importlinter.contracts]]
+name = "Schemas depend on nothing inside trader"
+type = "forbidden"
+source_modules = ["trader.schemas"]
+forbidden_modules = ["trader.data", "trader.signals", "trader.agents", "trader.graph", "trader.risk", "trader.execution", "trader.portfolio"]

@@ -1,0 +1,235 @@
+# Issue backlog for M0 to M2. Single source of truth for scripts/bootstrap_github.py.
+# Each issue: key (stable id), title, milestone, labels, depends_on (keys), body (markdown).
+
+milestones:
+  - title: "M0 Foundations"
+    description: "Repo, CLAUDE.md, specs, CI, CODEOWNERS, Claude GitHub Action, accounts, data vendor. Gate: CI green; specs approved; first agent-authored PR merged."
+  - title: "M1 Data layer"
+    description: "Ingestion, DuckDB storage, point-in-time universe, corporate actions. Gate: 5 years of daily history loaded; data-quality tests pass."
+  - title: "M2 Quant baseline"
+    description: "Signal service, backtester, cost model, walk-forward reports. Gate: reproducible baseline backtest report after costs."
+  - title: "M3 Risk and execution"
+    description: "Risk engine, simulator, IBKR paper adapter, reconciliation, kill switch."
+  - title: "M4 Signal agents"
+    description: "Analysts, golden set, eval runner."
+  - title: "M5 Decision layer"
+    description: "Portfolio Manager, Risk Reviewer, LangGraph, approval queue, Post-Trade Analyst."
+  - title: "M6 Autonomous run"
+    description: "Approval off, ops agent live, 3 months of forward results."
+
+labels:
+  - {name: "agent-ready", color: "0e8a16", description: "Spec is clear; a coding agent can pick this up"}
+  - {name: "needs-human", color: "d93f0b", description: "Requires a human decision, account or credential"}
+  - {name: "human-review", color: "b60205", description: "Touches a protected path"}
+  - {name: "area:data", color: "1d76db", description: ""}
+  - {name: "area:signals", color: "1d76db", description: ""}
+  - {name: "area:agents", color: "1d76db", description: ""}
+  - {name: "area:risk", color: "1d76db", description: ""}
+  - {name: "area:execution", color: "1d76db", description: ""}
+  - {name: "area:backtest", color: "1d76db", description: ""}
+  - {name: "area:infra", color: "1d76db", description: ""}
+  - {name: "area:docs", color: "1d76db", description: ""}
+  - {name: "type:feature", color: "c5def5", description: ""}
+  - {name: "type:bug", color: "c5def5", description: ""}
+  - {name: "type:chore", color: "c5def5", description: ""}
+  - {name: "type:spec", color: "c5def5", description: ""}
+
+issues:
+  # ---------------- M0 Foundations ----------------
+  - key: M0-1
+    title: "Approve product requirements and architecture specs"
+    milestone: "M0 Foundations"
+    labels: ["needs-human", "type:spec", "area:docs"]
+    depends_on: []
+    body: |
+      Review `specs/00-product/requirements.md` and `specs/01-architecture/design.md`. Change status from Draft to Approved.
+
+      **Acceptance criteria**
+      - [ ] Defaults in `docs/PROJECT_SCOPE.md` section 3 confirmed or changed
+      - [ ] Both spec files marked Approved with a date
+
+  - key: M0-2
+    title: "Repository settings: branch protection, secrets, Claude GitHub App"
+    milestone: "M0 Foundations"
+    labels: ["needs-human", "type:chore", "area:infra"]
+    depends_on: []
+    body: |
+      **Acceptance criteria**
+      - [ ] Branch protection on `main`: PRs required, 1 approval, CI must pass, no force pushes
+      - [ ] Require review from Code Owners enabled
+      - [ ] Claude GitHub App installed on the repo
+      - [ ] `ANTHROPIC_API_KEY` added as an Actions secret, with a monthly spend limit set in the Anthropic console
+
+  - key: M0-3
+    title: "Choose end-of-day price and announcements data sources (ADR)"
+    milestone: "M0 Foundations"
+    labels: ["needs-human", "type:spec", "area:data"]
+    depends_on: []
+    body: |
+      Compare at least three options for ASX daily prices (with corporate actions and index membership history) and for ASX announcements.
+
+      A coding agent may draft the comparison; a human decides.
+
+      **Acceptance criteria**
+      - [ ] `docs/adr/0004-data-sources.md` records options, cost, coverage, licence terms and the decision
+      - [ ] `.env.example` lists the variables the chosen sources need
+
+  - key: M0-4
+    title: "Verify CI pipeline end to end on the skeleton"
+    milestone: "M0 Foundations"
+    labels: ["agent-ready", "type:chore", "area:infra"]
+    depends_on: ["M0-2"]
+    body: |
+      Confirm `.github/workflows/ci.yml` runs ruff, ruff format check, mypy, pytest and lint-imports on PRs and on pushes to `main`.
+
+      **Acceptance criteria**
+      - [ ] A PR that breaks the risk import boundary fails CI (demonstrate with a throwaway branch, then close it)
+      - [ ] CI status badge added to README
+      - [ ] CI completes in under 5 minutes
+
+  - key: M0-5
+    title: "Typed settings module with environment loading"
+    milestone: "M0 Foundations"
+    labels: ["agent-ready", "type:feature", "area:infra"]
+    depends_on: []
+    body: |
+      Extend `config/settings.py` (pydantic-settings) to cover every variable in `.env.example`, and load `config/limits.yaml` into a validated `RiskLimits` model.
+
+      **Acceptance criteria**
+      - [ ] `get_settings()` returns a cached, validated `Settings`
+      - [ ] `load_risk_limits()` validates `limits.yaml` and fails loudly on unknown or missing keys
+      - [ ] `TRADING_MODE` defaults to `paper`; `live` requires `LIVE_TRADING_CONFIRMED=true`
+      - [ ] Tests cover defaults, overrides and invalid values
+
+  - key: M0-6
+    title: "Structured logging and run context"
+    milestone: "M0 Foundations"
+    labels: ["agent-ready", "type:feature", "area:infra"]
+    depends_on: ["M0-5"]
+    body: |
+      Implement `trader.observability.logging` with structlog JSON output and a context manager that binds `run_id` to every log line in a run.
+
+      **Acceptance criteria**
+      - [ ] `with run_context(run_id): ...` binds `run_id`
+      - [ ] Known secret-like keys (`*_KEY`, `*_TOKEN`, `*_SECRET`, `password`) are redacted
+      - [ ] Tests assert redaction and binding
+
+  # ---------------- M1 Data layer ----------------
+  - key: M1-1
+    title: "DuckDB storage layer and schema migrations"
+    milestone: "M1 Data layer"
+    labels: ["agent-ready", "type:feature", "area:data"]
+    depends_on: ["M0-5"]
+    body: |
+      Create `trader.data.store` with a DuckDB connection factory and idempotent migrations for the tables in design section 8.
+
+      **Acceptance criteria**
+      - [ ] `migrate()` is idempotent and versioned
+      - [ ] Tables created with primary keys where applicable
+      - [ ] Tests run against a temporary database file
+
+  - key: M1-2
+    title: "Point-in-time accessors"
+    milestone: "M1 Data layer"
+    labels: ["agent-ready", "type:feature", "area:data"]
+    depends_on: ["M1-1"]
+    body: |
+      Implement `get_prices(tickers, start, end, as_of)`, `get_announcements(tickers, since, as_of)`, `get_universe(as_of)`. Implements FR-DATA-4 and FR-DATA-6.
+
+      **Acceptance criteria**
+      - [ ] No accessor returns rows with a published or effective timestamp after `as_of`
+      - [ ] Property-based test with hypothesis proves the no-look-ahead rule
+      - [ ] Universe reflects index membership on the given date
+
+  - key: M1-3
+    title: "Price ingestion job with corporate-action adjustment"
+    milestone: "M1 Data layer"
+    labels: ["agent-ready", "type:feature", "area:data"]
+    depends_on: ["M1-1", "M0-3"]
+    body: |
+      Ingest daily OHLCV from the source chosen in the data-sources ADR into `prices_raw`, apply splits and dividends into `prices_adj`. Implements FR-DATA-1 and FR-DATA-3.
+
+      **Acceptance criteria**
+      - [ ] Source client behind a `PriceSource` protocol, with a fake for tests
+      - [ ] Backfill command loads 5 years for the universe
+      - [ ] Re-running a day is idempotent
+      - [ ] Adjustment verified against at least one known split in a fixture
+
+  - key: M1-4
+    title: "Announcements and news ingestion"
+    milestone: "M1 Data layer"
+    labels: ["agent-ready", "type:feature", "area:data"]
+    depends_on: ["M1-1", "M0-3"]
+    body: |
+      Ingest ASX announcements and news with publish timestamps and ticker links. Implements FR-DATA-2.
+
+      **Acceptance criteria**
+      - [ ] Behind an `AnnouncementSource` protocol, with a fake for tests
+      - [ ] Deduplicated by source id
+      - [ ] Publish timestamps stored in UTC, timezone-aware
+
+  - key: M1-5
+    title: "Data-quality gate"
+    milestone: "M1 Data layer"
+    labels: ["agent-ready", "type:feature", "area:data"]
+    depends_on: ["M1-3"]
+    body: |
+      Implement checks from FR-DATA-5. The gate returns a `QualityReport`; any failed check marks the run as stopped.
+
+      **Acceptance criteria**
+      - [ ] Checks: missing bars over threshold, stale prices, duplicates, unexplained jumps over 30%
+      - [ ] Thresholds in settings
+      - [ ] Each check has a failing and a passing fixture test
+
+  # ---------------- M2 Quant baseline ----------------
+  - key: M2-1
+    title: "Quant signal service"
+    milestone: "M2 Quant baseline"
+    labels: ["agent-ready", "type:feature", "area:signals"]
+    depends_on: ["M1-2"]
+    body: |
+      Implement FR-SIG-1: 12-1 month momentum, 5-day mean reversion, volatility regime. Output `QuantSignal` rows.
+
+      **Acceptance criteria**
+      - [ ] Pure functions over a price frame; no I/O inside signal maths
+      - [ ] Uses only data at or before `as_of`
+      - [ ] Unit tests with hand-computed fixtures
+
+  - key: M2-2
+    title: "Transaction cost model"
+    milestone: "M2 Quant baseline"
+    labels: ["agent-ready", "type:feature", "area:backtest"]
+    depends_on: []
+    body: |
+      Model brokerage (per order minimum and percentage), half-spread and slippage as a function of order size versus ADV. Parameters in settings.
+
+      **Acceptance criteria**
+      - [ ] `estimate_cost(order, market_context) -> Decimal`
+      - [ ] Tests for minimum brokerage and large-order slippage
+
+  - key: M2-3
+    title: "Event-driven backtester"
+    milestone: "M2 Quant baseline"
+    labels: ["agent-ready", "type:feature", "area:backtest"]
+    depends_on: ["M2-1", "M2-2"]
+    body: |
+      Daily event loop: signals at close, limit orders for next open, fills via the same simulator logic the execution layer will use. Implements FR-EVAL-1.
+
+      **Acceptance criteria**
+      - [ ] Uses point-in-time universe each day
+      - [ ] Applies the cost model
+      - [ ] Deterministic given seed and data
+      - [ ] Outputs equity curve, trades and metrics (CAGR, Sharpe, max drawdown, turnover, hit rate)
+
+  - key: M2-4
+    title: "Baseline strategy and walk-forward report"
+    milestone: "M2 Quant baseline"
+    labels: ["agent-ready", "type:feature", "area:backtest"]
+    depends_on: ["M2-3"]
+    body: |
+      Cross-sectional momentum, top-N equal weight, monthly rebalance. Walk-forward with a held-out final 12 months that is not used for tuning.
+
+      **Acceptance criteria**
+      - [ ] Report in `reports/baseline/` (markdown plus charts) generated by one command
+      - [ ] Benchmark against ASX 200 accumulation index proxy and buy-and-hold
+      - [ ] Nightly workflow re-runs it on a fixed dataset and fails on unexpected metric drift

@@ -1,0 +1,7 @@
+# Trading universe definition. Membership history comes from the data layer (FR-DATA-6).
+index: ASX200
+exchange: ASX
+currency: AUD
+market_timezone: Australia/Sydney
+decision_time_local: "18:00"
+reconcile_time_local: "10:30"
