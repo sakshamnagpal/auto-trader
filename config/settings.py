@@ -82,6 +82,12 @@ class Settings(BaseSettings):
     asx_delisted_url: str = "https://www.asx.com.au/asx/1/delisted-companies"
     asx_company_list_url: str = "https://www.asx.com.au/asx/research/ASXListedCompanies.csv"
 
+    # Announcements (ADR 0004: Markit Digital endpoint behind asx.com.au, no key)
+    announcements_url_template: str = (
+        "https://asx.api.markitdigital.com/asx-research/1.0/companies/{code}/announcements"
+    )
+    announcements_min_interval_seconds: float = Field(default=0.5, ge=0)
+
     # Universe: liquidity proxy for the ASX 200 (FR-DATA-6, ADR 0004)
     universe_size: int = Field(default=200, gt=0)
     universe_lookback_months: int = Field(default=3, gt=0)
