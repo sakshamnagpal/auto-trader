@@ -232,6 +232,8 @@ Residual momentum (Blitz, Huij and Martens, 2011):
 
 For each signal and date: winsorise at the 1st and 99th percentile across the universe, z-score, then (where marked) subtract the sector mean of the z-scores. Missing values become 0 after standardisation. A stock whose sector has fewer than `SIGNAL_MIN_SECTOR_PEERS` other stocks on that date keeps its plain z-score (not sector-neutralised).
 
+Implementation (`trader.signals`): pure functions in `price_signals`, `standardise` and `compute` (`compute_quant_signals`); `inputs` is the only module with I/O. Winsorising uses linear percentiles and the z-score uses the population standard deviation. Monthly returns use completed calendar months only. The month containing `t` counts as complete when `t` is its last weekday (calendar knowledge, not later data); if that weekday is a holiday, the month waits until the next month starts, until an ASX holiday calendar exists. Raw values are emitted as `QuantSignal` rows named after the signal, z-scores as `<signal>.z` for the ranking signals (every universe ticker, 0 where missing). `signal_id` is `<name>:<ticker>:<as_of>`; `source_ids` are `prices_adj@<max computed_at>` and `as_of:<as_of>`.
+
 ### 10.3 LLM features (FR-SIG-6)
 
 Event feature for ticker `i` on date `t`:

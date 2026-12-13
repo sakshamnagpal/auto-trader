@@ -258,13 +258,20 @@ def get_sectors(
     conn: duckdb.DuckDBPyConnection,
     tickers: Sequence[str],
     as_of: datetime,
+    *,
+    backfill: bool = False,
 ) -> dict[str, SectorClassification]:
     """The sector that applied to each ticker on `as_of`'s Sydney date, as known at
-    `as_of`. Tickers with no classification yet are absent from the result.
+    `as_of`. Tickers with no classification are absent from the result.
 
     Among rows recorded by `as_of` and effective on or before the date, the latest
     `effective_from` wins. `effective_to` is not used: it is written when a later
     change is recorded, so it may not have been known at `as_of`.
+
+    `backfill=True` is the single exception to no look-ahead (ADR 0008), for
+    backtests and research only. When `as_of` is before the first sector snapshot
+    ever recorded, a ticker with no classification gets its earliest recorded one,
+    marked `backfilled=True`. From the first snapshot on, the flag has no effect.
     """
     _require_aware("as_of", as_of)
     if not tickers:
@@ -276,12 +283,36 @@ def get_sectors(
         "QUALIFY row_number() OVER (PARTITION BY ticker ORDER BY effective_from DESC) = 1",
         [list(tickers), on, as_of],
     ).fetchall()
-    return {
+    result = {
         r[0]: SectorClassification(
             ticker=r[0], sector=r[1], industry_group=r[2], effective_from=r[3], source=r[4]
         )
         for r in rows
     }
+    if not backfill:
+        return result
+    first = conn.execute("SELECT min(recorded_at) FROM sectors").fetchone()
+    if first is None or first[0] is None or as_of >= first[0]:
+        return result
+    missing = [t for t in tickers if t not in result]
+    if missing:
+        filled = conn.execute(
+            "SELECT ticker, sector, industry_group, effective_from, source FROM sectors "
+            "WHERE list_contains(?, ticker) "
+            "QUALIFY row_number() OVER (PARTITION BY ticker ORDER BY effective_from, "
+            "recorded_at) = 1",
+            [missing],
+        ).fetchall()
+        for r in filled:
+            result[r[0]] = SectorClassification(
+                ticker=r[0],
+                sector=r[1],
+                industry_group=r[2],
+                effective_from=r[3],
+                source=r[4],
+                backfilled=True,
+            )
+    return result
 
 
 def get_news(
