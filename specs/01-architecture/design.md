@@ -224,10 +224,13 @@ Residual momentum (Blitz, Huij and Martens, 2011):
 2. Over the trailing 36 months (minimum 24), estimate `r_i = a + b_M r_M + b_S r_S_orth + e_i`.
 3. `resid_mom_12_1 = sum(e_i over months t-12 to t-2) / std(e_i over the same months)`.
 4. A ticker with less than 24 months of history gets no value and is treated as neutral (z = 0).
+5. `r_M` is the total return of the market proxy, an ASX 200 ETF (`MARKET_PROXY_TICKER`, default `STW`, from adjusted prices), the same proxy ADR 0004 uses for the benchmark. It must be included in the price backfill.
+6. If the stock's sector has fewer than `SIGNAL_MIN_SECTOR_PEERS` (default 5) other stocks in the universe, `r_S` is not used: the regression is `r_i = a + b_M r_M + e_i`.
+7. Sectors for dates before the first sector snapshot come from `get_sectors(..., backfill=True)` in backtests and research only (ADR 0008).
 
 ### 10.2 Standardisation (FR-SIG-5)
 
-For each signal and date: winsorise at the 1st and 99th percentile across the universe, z-score, then (where marked) subtract the sector mean of the z-scores. Missing values become 0 after standardisation.
+For each signal and date: winsorise at the 1st and 99th percentile across the universe, z-score, then (where marked) subtract the sector mean of the z-scores. Missing values become 0 after standardisation. A stock whose sector has fewer than `SIGNAL_MIN_SECTOR_PEERS` other stocks on that date keeps its plain z-score (not sector-neutralised).
 
 ### 10.3 LLM features (FR-SIG-6)
 
