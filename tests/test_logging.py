@@ -231,3 +231,48 @@ prefix = st.text(alphabet="abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_
 @given(prefix=prefix, suffix=suffix, value=st.text(min_size=1))
 def test_property_any_secret_suffix_is_redacted(prefix: str, suffix: str, value: str) -> None:
     assert redact({prefix + suffix: value}) == {prefix + suffix: REDACTED}
+
+
+def test_logger_created_before_configure_uses_configuration() -> None:
+    """Modules create loggers at import time, before configure_logging() runs. Those
+    loggers must still emit JSON with secrets redacted."""
+    early = get_logger("early.module")
+    early_unnamed = get_logger()
+    buf = io.StringIO()
+    configure_logging(stream=buf)
+    early.info("hello", api_key="s3cret")
+    early_unnamed.info("bye", github_token="t0ken")
+    lines = _lines(buf)
+    assert [line["event"] for line in lines] == ["hello", "bye"]
+    assert lines[0]["logger"] == "early.module"
+    assert lines[0]["api_key"] == REDACTED
+    assert lines[1]["github_token"] == REDACTED
+    assert "s3cret" not in buf.getvalue() and "t0ken" not in buf.getvalue()
+
+
+def test_logger_follows_reconfiguration() -> None:
+    log = get_logger("x")
+    first, second = io.StringIO(), io.StringIO()
+    configure_logging(stream=first)
+    log.info("one")
+    configure_logging(stream=second)
+    log.info("two")
+    assert [line["event"] for line in _lines(first)] == ["one"]
+    assert [line["event"] for line in _lines(second)] == ["two"]
+
+
+def test_early_logger_bind_unbind_and_new() -> None:
+    log = get_logger("m").bind(a=1, b=2)
+    buf = io.StringIO()
+    configure_logging(stream=buf)
+    log.info("both")
+    log.unbind("a").info("b_only")
+    log.try_unbind("zzz").info("unchanged")
+    log.new(c=3).info("fresh")
+    with pytest.raises(KeyError):
+        log.unbind("zzz")
+    lines = _lines(buf)
+    assert (lines[0]["a"], lines[0]["b"], lines[0]["logger"]) == (1, 2, "m")
+    assert "a" not in lines[1] and lines[1]["b"] == 2
+    assert lines[2]["a"] == 1
+    assert lines[3]["c"] == 3 and "logger" not in lines[3]

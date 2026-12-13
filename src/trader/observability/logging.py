@@ -90,9 +90,50 @@ def configure_logging(level: str | int = "INFO", stream: TextIO | None = None) -
 
 
 def get_logger(name: str | None = None) -> FilteringBoundLogger:
-    """Return a structured logger, optionally tagged with a `logger` name."""
-    log = cast(FilteringBoundLogger, structlog.get_logger())
-    return log.bind(logger=name) if name else log
+    """Return a structured logger, optionally tagged with a `logger` name.
+
+    The logger is a lazy proxy: it reads the current configuration on every call,
+    so module-level loggers created before configure_logging() still emit JSON with
+    secrets redacted. Calling .bind() here would freeze the configuration in force
+    at import time.
+    """
+    initial: dict[str, Any] = {"logger": name} if name else {}
+    return cast(FilteringBoundLogger, _LazyLogger(initial))
+
+
+class _LazyLogger:
+    """Resolves the configured structlog logger on every call, then binds context.
+
+    structlog's own lazy proxy is private, and passing `logger=` to
+    structlog.get_logger() clashes with a parameter name, so this does the same job
+    with the public API.
+    """
+
+    __slots__ = ("_context",)
+
+    def __init__(self, context: dict[str, Any]) -> None:
+        self._context = context
+
+    def _resolve(self) -> Any:
+        return structlog.get_logger().bind(**self._context)
+
+    def bind(self, **new_values: Any) -> _LazyLogger:
+        return _LazyLogger({**self._context, **new_values})
+
+    def new(self, **new_values: Any) -> _LazyLogger:
+        return _LazyLogger(dict(new_values))
+
+    def unbind(self, *keys: str) -> _LazyLogger:
+        missing = [k for k in keys if k not in self._context]
+        if missing:
+            raise KeyError(missing[0])
+        return self.try_unbind(*keys)
+
+    def try_unbind(self, *keys: str) -> _LazyLogger:
+        return _LazyLogger({k: v for k, v in self._context.items() if k not in keys})
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._resolve(), name)
 
 
 @contextmanager
