@@ -75,6 +75,30 @@ class Universe(Contract):
     tickers: tuple[Ticker, ...]
 
 
+class QualityCheck(Contract):
+    """One data-quality check. `tickers` lists the offenders, if the check is per ticker."""
+
+    name: str
+    passed: bool
+    detail: str = ""
+    tickers: tuple[Ticker, ...] = ()
+
+
+class QualityReport(Contract):
+    """Result of the data-quality gate (FR-DATA-5). Any failed check stops the run."""
+
+    as_of: AwareDatetime
+    checks: tuple[QualityCheck, ...]
+
+    @property
+    def passed(self) -> bool:
+        return all(c.passed for c in self.checks)
+
+    @property
+    def failures(self) -> tuple[QualityCheck, ...]:
+        return tuple(c for c in self.checks if not c.passed)
+
+
 # ---------------------------------------------------------------- signals
 
 
