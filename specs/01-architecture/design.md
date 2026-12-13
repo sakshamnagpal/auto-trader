@@ -83,7 +83,8 @@ Implemented in `src/trader/schemas/core.py`. Rows marked [A1] are proposed and n
 | `Hypothesis` **[A2]** | `hypothesis_id`, `spec` (grammar expression, section 13.3), `expected_sign`, `horizon_days`, `rationale`, `model_id` | Research Analyst | Hypothesis evaluator |
 | `HypothesisResult` **[A2]** | `hypothesis_id`, `trial_id`, `ic`, `ic_tstat`, `deflated_sharpe`, `post_cutoff_ic`, `post_cutoff_tstat`, `contaminated`, `passed` | Hypothesis evaluator | Research Analyst, learning report |
 | `Lesson` **[A2]** | `lesson_id`, `target_agent`, `text`, `evidence_ids` | Research Analyst | Human review, then a prompt file |
-| `DrawdownState` **[A2]** | `as_of`, `abs_drawdown`, `rel_drawdown`, `derisk_active`, `halt_active`, `shadow` (true in paper) | Portfolio | Risk Engine, constructor, dashboard |
+| `DrawdownState` **[A2]** | `as_of`, `abs_drawdown`, `rel_drawdown`, `derisk_active`, `halt_active`, `shadow` (true in paper); **[A3]** `halt_kind` (`absolute`, `relative` or none), `reentry_ready`, `reentry_stage` (0 when not re-entering) | Portfolio | Risk Engine, constructor, dashboard |
+| `RiskEvent` **[A3]** | `event_id`, `at`, `mode`, `shadow`, `kind` (`derisk_on`, `derisk_off`, `halt_absolute`, `halt_relative`, `reentry_ready`, `reentry_lost`, `reset`, `reset_override`, `reentry_stage`), `abs_drawdown`, `rel_drawdown`, `thresholds`, `actor`, `reason`, `detail` | Portfolio | Dashboard, alerts, audit |
 | `RunState` **[A1]** | all of the above plus `run_id`, `as_of`, `mode`, `traces`, `cost_aud`; new: `market_context`, `alpha_scores`, `target_portfolio`, `candidates`, `pm_decisions` | Graph | All nodes |
 
 Money fields and portfolio weights use `Decimal`. Datetimes are timezone-aware. Signal and alpha values are floats.
@@ -113,7 +114,7 @@ Three tiers in live mode:
 | Tier | Trigger (proposed default) | Effect | Ends when |
 | --- | --- | --- | --- |
 | De-risk | Absolute drawdown of 10% | Constructor scales its volatility target by 0.5 (FR-DEC-11) | Absolute drawdown recovers to 5% |
-| Absolute halt | Absolute drawdown of 20% | Risk engine rejects buys with `DRAWDOWN_HALT` | A human resets it |
+| Absolute halt | Absolute drawdown of 20% | Risk engine rejects buys with `DRAWDOWN_HALT` | A human resets it; **[A3]** the system recommends when (section 4.2), then re-enters in stages |
 | Relative halt | Drawdown against the benchmark of 10% | Risk engine rejects buys with `RELATIVE_DRAWDOWN_HALT` (new reason code) | A human resets it |
 
 Definitions, with `W` the strategy's equity and `B` the benchmark total-return series (the ASX 200 Accumulation Index, or the proxy chosen in ADR 0004), both measured from the start or from the last human reset:
@@ -143,9 +144,32 @@ drawdown:
     derisk_pct: 0.10
     derisk_recover_pct: 0.05
     derisk_vol_scale: 0.5
+    reentry:                 # [A3] section 4.2
+      ma_days: 200
+      max_market_vol: 0.25
+      min_halt_days: 10
+      confirm_days: 5
+      stages: [0.5, 0.75, 1.0]
 ```
 
 The daily loss halt (FR-RISK-3) is unchanged and applies in both modes.
+
+### 4.2 Event recording and staged re-entry [A3]
+
+Rationale and alternatives: ADR 0009.
+
+- **Recording (FR-RISK-9).** Every `RiskEvent` is written to `risk_events`, shown on the dashboard and sent as an alert. Paper events have `shadow = true`.
+- **Readiness (FR-RISK-10).** While an absolute halt is active, a deterministic daily job evaluates, on the market proxy (`MARKET_PROXY_TICKER`) at the close:
+  1. close above its `ma_days` simple moving average;
+  2. annualised 20-day realised volatility below `max_market_vol`;
+  3. relative halt not active;
+  4. at least `min_halt_days` trading days since the halt.
+
+  `reentry_ready` becomes true when all four hold on `confirm_days` consecutive trading days, and false again when any fails. Each change is a `RiskEvent` (`reentry_ready` or `reentry_lost`), and the gain raises a recommendation alert with the evidence.
+- **Reset.** Only a human resets a halt, from the dashboard (FR-RISK-4). A reset while not ready, or while the relative halt is active, needs a written reason and is recorded as `reset_override`.
+- **Staged re-entry (FR-RISK-11).** After a reset, `reentry_stage` moves through `stages` at successive scheduled rebalances. The constructor multiplies its volatility target by the current stage, and by the de-risk scale if that is also active, taking the smaller. A step up happens only at a rebalance where the readiness conditions 1 and 2 still hold; otherwise the stage is held. The final stage ends re-entry (`reentry_stage = 0`). Drawdown is measured from the reset, so a new 20% fall halts again.
+- **Paper.** All of the above runs in shadow, with a simulated reset on the first ready day, so the operator can judge the rule before live trading.
+- **No separate buy path.** Re-entry only changes the constructor's exposure scale. Orders still come from the alpha model and constructor and pass the risk engine (rule 4).
 
 ## 5. Execution
 
@@ -187,6 +211,7 @@ ingest -> quality_gate -> [quant_signals, announcements_analyst, fundamentals_an
 - Tables: `prices_raw`, `prices_adj`, `corporate_actions`, `index_membership`, `announcements`, `news`, `signals`, `proposals`, `reviews`, `verdicts`, `orders`, `fills`, `snapshots`, `runs`, `llm_calls`.
 - **[A1]** Additional tables: `dividends` (with franking percentage), `delistings`, `sectors` (point-in-time), `features`, `alpha_models` (weights and version), `alpha_scores`, `target_portfolios`, `pm_decisions`, `research_trials`, `holdout_log`.
 - **[A2]** Additional tables: `outcome_labels`, `hypotheses`, `hypothesis_results`, `lessons`, `learning_reports`, `drawdown_state`.
+- **[A3]** Additional table: `risk_events` (section 4.2).
 - Schema is managed by versioned migrations in `src/trader/data/migrations/` (connection and `migrate()` in `trader.data.store`). The migrations are the source of truth for columns, types and keys. Migration 0001 creates the market data and run/audit tables. The A1 and A2 tables are added by later migrations, together with the issues that define their contracts.
 - Conventions: prices, cash and P&L are `DECIMAL(18,6)`; timestamps are `TIMESTAMPTZ` in UTC; market data rows carry `available_at` (prices) or `published_at` (events) for point-in-time filtering.
 - Point-in-time accessors live in `trader.data.accessors`: `get_prices(conn, tickers, start, end, as_of, adjusted=False)`, `get_announcements(conn, tickers, since, as_of)` and `get_universe(conn, as_of)`. Each rejects a naive `as_of` and returns only rows known at `as_of`, so a row added later (including a late correction of an old bar) cannot change a past answer.
@@ -466,6 +491,7 @@ Resolved by the owner (A2, 2026-12-13):
 - Data sources: the free stack in ADR 0004 (accepted). Universe is a liquidity proxy; historical backtests carry survivorship bias; a paid source is reconsidered after M2.
 - Live drawdown option: built and tested in M3 alongside paper. Switching to live stays a separate decision (M7, ADR 0003 unchanged).
 - The learning loop never promotes on its own (ADR 0006, accepted).
+- Halts are recorded, and re-entry after an absolute halt is recommended by rule, confirmed by a human and staged (ADR 0009, accepted 2026-12-13).
 
 Still open:
 
