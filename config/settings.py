@@ -83,6 +83,15 @@ class Settings(BaseSettings):
     universe_lookback_months: int = Field(default=3, gt=0)
     universe_min_observations: int = Field(default=20, gt=0)
 
+    # Data-quality gate (FR-DATA-5)
+    quality_lookback_days: int = Field(default=20, gt=1)
+    quality_max_missing_pct: float = Field(default=0.10, ge=0, lt=1)
+    quality_max_stale_lag_days: int = Field(default=0, ge=0)
+    quality_stale_repeat_days: int = Field(default=5, gt=1)
+    quality_max_market_lag_days: int = Field(default=4, ge=0)
+    quality_max_jump_pct: float = Field(default=0.30, gt=0)
+    quality_max_failing_tickers: int = Field(default=0, ge=0)
+
     # Ops
     github_token: SecretStr | None = None
 
