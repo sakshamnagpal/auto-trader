@@ -7,7 +7,7 @@ Risk limits come from config/limits.yaml, which is human-owned.
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, time
 from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
@@ -70,6 +70,13 @@ class Settings(BaseSettings):
 
     # Storage
     duckdb_path: Path = Path("data/trader.duckdb")
+
+    # Prices (ADR 0004: Yahoo backfill)
+    price_history_years: int = Field(default=15, ge=10)
+    price_available_time: time = time(17, 0)
+    yahoo_cache_dir: Path = Path("data/raw/yahoo")
+    yahoo_min_interval_seconds: float = Field(default=1.0, ge=0)
+    yahoo_max_retries: int = Field(default=3, ge=0)
 
     # Universe: liquidity proxy for the ASX 200 (FR-DATA-6, ADR 0004)
     universe_size: int = Field(default=200, gt=0)
