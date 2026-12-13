@@ -75,6 +75,40 @@ class Universe(Contract):
     tickers: tuple[Ticker, ...]
 
 
+class Dividend(Contract):
+    """A cash dividend. `franking_pct` is None until franking is known at `as_of`."""
+
+    ticker: Ticker
+    ex_date: CalendarDate
+    pay_date: CalendarDate | None = None
+    amount: Decimal = Field(ge=0)
+    currency: str
+    franking_pct: Decimal | None = Field(default=None, ge=0, le=1)
+    published_at: AwareDatetime
+
+
+class Delisting(Contract):
+    """A removal from the ASX official list. `final_return` is None unless recorded
+    by `as_of`."""
+
+    ticker: Ticker
+    delisted_on: CalendarDate
+    reason: str | None = None
+    final_return: Decimal | None = None
+    published_at: AwareDatetime
+
+
+class SectorClassification(Contract):
+    """The sector that applied to a ticker on a date. `sector` is the GICS sector;
+    `industry_group` the GICS industry group it came from, where known."""
+
+    ticker: Ticker
+    sector: str
+    industry_group: str | None = None
+    effective_from: CalendarDate
+    source: str
+
+
 class QualityCheck(Contract):
     """One data-quality check. `tickers` lists the offenders, if the check is per ticker."""
 

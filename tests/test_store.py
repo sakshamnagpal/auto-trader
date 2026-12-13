@@ -291,7 +291,7 @@ def test_franking_pct_check(migrated: duckdb.DuckDBPyConnection) -> None:
     with pytest.raises(duckdb.ConstraintException):
         migrated.execute(
             "INSERT INTO dividends VALUES ('BHP', DATE '2026-09-01', DATE '2026-09-20', "
-            "1.1, 'AUD', 1.5, 'x', now(), now())"
+            "1.1, 'AUD', 1.5, 'x', now(), now(), NULL)"
         )
 
 

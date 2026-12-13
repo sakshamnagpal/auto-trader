@@ -20,7 +20,14 @@ from zoneinfo import ZoneInfo
 import duckdb
 
 from config.settings import get_settings
-from trader.schemas import Announcement, PriceBar, Universe
+from trader.schemas import (
+    Announcement,
+    Delisting,
+    Dividend,
+    PriceBar,
+    SectorClassification,
+    Universe,
+)
 
 MARKET_TZ = ZoneInfo("Australia/Sydney")
 _QUARTER_START_MONTHS = (1, 4, 7, 10)
@@ -184,3 +191,93 @@ def get_universe(
         method="proxy",
         tickers=tuple(r[0] for r in rows),
     )
+
+
+def get_dividends(
+    conn: duckdb.DuckDBPyConnection,
+    tickers: Sequence[str],
+    start: date,
+    end: date,
+    as_of: datetime,
+) -> list[Dividend]:
+    """Dividends ex-dated `start`..`end` and published by `as_of`, sorted by ticker
+    then ex-date. `franking_pct` is None unless it was recorded by `as_of`."""
+    _require_aware("as_of", as_of)
+    if start > end:
+        raise ValueError(f"start ({start}) is after end ({end})")
+    if not tickers:
+        return []
+    rows = conn.execute(
+        "SELECT ticker, ex_date, pay_date, amount, currency, "
+        "CASE WHEN franking_recorded_at <= ? THEN franking_pct END, published_at "
+        "FROM dividends "
+        "WHERE list_contains(?, ticker) AND ex_date BETWEEN ? AND ? AND published_at <= ? "
+        "ORDER BY ticker, ex_date",
+        [as_of, list(tickers), start, end, as_of],
+    ).fetchall()
+    return [
+        Dividend(
+            ticker=r[0],
+            ex_date=r[1],
+            pay_date=r[2],
+            amount=r[3],
+            currency=r[4],
+            franking_pct=r[5],
+            published_at=r[6],
+        )
+        for r in rows
+    ]
+
+
+def get_delistings(
+    conn: duckdb.DuckDBPyConnection,
+    as_of: datetime,
+    tickers: Sequence[str] | None = None,
+) -> list[Delisting]:
+    """Delistings published by `as_of` (optionally for `tickers`), sorted by date then
+    ticker. `final_return` is None unless it was recorded by `as_of`."""
+    _require_aware("as_of", as_of)
+    if tickers is not None and not tickers:
+        return []
+    rows = conn.execute(
+        "SELECT ticker, delisted_on, reason, "
+        "CASE WHEN final_return_recorded_at <= ? THEN final_return END, published_at "
+        "FROM delistings "
+        "WHERE published_at <= ? AND (? OR list_contains(?, ticker)) "
+        "ORDER BY delisted_on, ticker",
+        [as_of, as_of, tickers is None, list(tickers or [])],
+    ).fetchall()
+    return [
+        Delisting(ticker=r[0], delisted_on=r[1], reason=r[2], final_return=r[3], published_at=r[4])
+        for r in rows
+    ]
+
+
+def get_sectors(
+    conn: duckdb.DuckDBPyConnection,
+    tickers: Sequence[str],
+    as_of: datetime,
+) -> dict[str, SectorClassification]:
+    """The sector that applied to each ticker on `as_of`'s Sydney date, as known at
+    `as_of`. Tickers with no classification yet are absent from the result.
+
+    Among rows recorded by `as_of` and effective on or before the date, the latest
+    `effective_from` wins. `effective_to` is not used: it is written when a later
+    change is recorded, so it may not have been known at `as_of`.
+    """
+    _require_aware("as_of", as_of)
+    if not tickers:
+        return {}
+    on = as_of.astimezone(MARKET_TZ).date()
+    rows = conn.execute(
+        "SELECT ticker, sector, industry_group, effective_from, source FROM sectors "
+        "WHERE list_contains(?, ticker) AND effective_from <= ? AND recorded_at <= ? "
+        "QUALIFY row_number() OVER (PARTITION BY ticker ORDER BY effective_from DESC) = 1",
+        [list(tickers), on, as_of],
+    ).fetchall()
+    return {
+        r[0]: SectorClassification(
+            ticker=r[0], sector=r[1], industry_group=r[2], effective_from=r[3], source=r[4]
+        )
+        for r in rows
+    }
