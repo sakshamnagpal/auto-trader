@@ -10,7 +10,7 @@ from __future__ import annotations
 from datetime import date, datetime
 from decimal import Decimal
 from enum import StrEnum
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
@@ -122,6 +122,36 @@ class SectorClassification(Contract):
     effective_from: CalendarDate
     source: str
     backfilled: bool = False
+
+
+class ResearchTrial(Contract):
+    """One logged research backtest or hypothesis test (FR-EVAL-8)."""
+
+    trial_id: str
+    family: str = Field(min_length=1)
+    config_hash: str
+    config: dict[str, Any]
+    code_commit: str
+    data_start: CalendarDate
+    data_end: CalendarDate
+    sharpe: float | None = None
+    n_obs: int | None = Field(default=None, ge=0)
+    metrics: dict[str, Any]
+    holdout_log_id: str | None = None
+    created_at: AwareDatetime
+
+
+class HoldoutOpening(Contract):
+    """One opening of the holdout (FR-EVAL-12)."""
+
+    log_id: str
+    opened_at: AwareDatetime
+    config_hash: str
+    config: dict[str, Any]
+    code_commit: str
+    holdout_start: CalendarDate
+    holdout_end: CalendarDate
+    reason: str = Field(min_length=1)
 
 
 class QualityCheck(Contract):

@@ -108,6 +108,13 @@ class Settings(BaseSettings):
     signal_min_coverage: float = Field(default=0.9, gt=0, le=1)
     market_proxy_ticker: str = Field(default="STW", pattern=r"^[A-Z0-9.]+$")
 
+    # Research discipline (FR-EVAL-8, 9, 12; design 12.3, 12.4, 12.6)
+    research_holdout_start: date = date(2025, 12, 1)
+    research_holdout_months: int = Field(default=12, ge=12)
+    bootstrap_samples: int = Field(default=2000, ge=100)
+    bootstrap_mean_block: float = Field(default=21.0, ge=1)
+    confidence_level: float = Field(default=0.95, gt=0, lt=1)
+
     # Data-quality gate (FR-DATA-5)
     quality_lookback_days: int = Field(default=20, gt=1)
     quality_max_missing_pct: float = Field(default=0.10, ge=0, lt=1)
