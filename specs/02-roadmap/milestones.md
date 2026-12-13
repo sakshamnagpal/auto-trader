@@ -7,12 +7,12 @@ The issue backlog for M0 to M2 lives in [`backlog.yaml`](backlog.yaml), which is
 | Milestone | Weeks | Scope | Exit gate |
 | --- | --- | --- | --- |
 | M0 Foundations | 1 to 2 | Repo, `CLAUDE.md`, specs, CI, `CODEOWNERS`, Claude GitHub Action, accounts, data vendor | CI green; specs approved; first agent-authored PR merged |
-| M1 Data layer | 3 to 4 | Ingestion, DuckDB storage, point-in-time universe, corporate actions | 5 years of daily history loaded; data-quality tests pass |
-| M2 Quant baseline | 5 to 6 | Signal service, backtester, cost model, walk-forward reports | Reproducible baseline backtest report after costs |
+| M1 Data layer | 3 to 4 | Ingestion, DuckDB storage, point-in-time universe and sectors, corporate actions, delistings | At least 10 years (target 15) of daily history loaded; data-quality tests pass |
+| M2 Quant baseline | 5 to 6 | Signal service, alpha model, portfolio constructor, backtester, cost model, IC and walk-forward reports | Reproducible baseline backtest report after costs, with IC report and trial registry |
 | M3 Risk and execution | 7 to 8 | Risk engine, simulator, IBKR paper adapter, reconciliation, kill switch | Property tests pass; baseline trades end to end on IBKR paper for 5 days |
 | M4 Signal agents | 9 to 11 | Analysts, golden set, eval runner | Agent-level targets met |
 | M5 Decision layer | 12 to 14 | Portfolio Manager, Risk Reviewer, LangGraph, approval queue, Post-Trade Analyst | 2 weeks of approval-mode paper trading with no bypass |
-| M6 Autonomous run | 15 to 27 | Approval off, ops agent live, weekly ablation reports | 3 months of forward results and a final write-up |
+| M6 Autonomous run | 15 to 27 | Approval off, ops agent and learning loop live, weekly ablation reports | 3 months of forward results and a final write-up |
 | M7 Live pilot (optional) | After M6 | Small capped live allocation | Separate human decision |
 
 ## Labels

@@ -2,6 +2,10 @@
 
 Status: **Draft, awaiting approval.** Implements `specs/00-product/requirements.md`.
 
+Amendment A1 (quant methods, proposed 2026-12-12) adds sections 10 to 12 and changes sections 2, 3, 5, 6, 8 and 14. Changed items are marked **[A1]**. Rationale: `docs/adr/0005-deterministic-alpha-and-construction.md`.
+
+Amendment A2 (proposed 2026-12-13) records the owner's decisions, specifies drawdown protection (section 4) and adds the learning loop (section 13). Changed items are marked **[A2]**. Rationale: `docs/adr/0006-learning-loop.md`.
+
 ## 1. Principles
 
 1. **LLM proposes, deterministic code disposes.** Judgement lives in agents; anything that touches money or data integrity is deterministic and tested.
@@ -9,21 +13,28 @@ Status: **Draft, awaiting approval.** Implements `specs/00-product/requirements.
 3. **Point-in-time everything.** Every read takes `as_of`.
 4. **Replayable runs.** Every run is checkpointed; LLM outputs are cached by input hash.
 5. **Boundaries enforced by tooling,** not convention (import-linter, CODEOWNERS, schema validation).
+6. **[A1] Numbers come from formulas, not prose.** Signal weights, position sizes and limit prices are computed by deterministic, versioned code. LLMs supply features and judgement (keep, reduce, drop, veto), never arithmetic.
 
 ## 2. Layers and modules
 
 | Layer | Module | Responsibility | LLM? |
 | --- | --- | --- | --- |
 | Data | `trader.data` | Ingestion jobs, storage, data-quality gate, point-in-time accessors | No |
-| Signals | `trader.signals` | Quant signals | No |
+| Signals | `trader.signals` | Quant signals, volatility and covariance estimates | No |
+| Signals | `trader.signals.features` **[A1]** | Standardisation and the LLM-output-to-feature mapping | No |
+| Signals | `trader.signals.alpha` **[A1]** | Alpha model: weight estimation and scoring | No |
 | Signals | `trader.agents.analysts` | Announcements and Fundamentals analysts | Yes |
-| Decision | `trader.agents.portfolio_manager` | Proposals | Yes |
+| Decision | `trader.construction` **[A1]** | Portfolio Constructor: target portfolio and candidate proposals | No |
+| Decision | `trader.agents.portfolio_manager` **[A1]** | Reviews candidate buys: keep, reduce or drop, with rationale | Yes |
 | Decision | `trader.agents.risk_reviewer` | Veto-only critique | Yes |
 | Control | `trader.risk` | Hard limits, halts, kill switch | No |
 | Execution | `trader.execution` | `BrokerAdapter`, simulator, IBKR, order lifecycle | No |
 | Portfolio | `trader.portfolio` | Positions, cash, P&L, reconciliation | No |
 | Orchestration | `trader.graph` | LangGraph graph, checkpoints, budget enforcement | Hosts agents |
 | Feedback | `trader.agents.post_trade` | Journal, anomaly issues | Yes |
+| Learning | `trader.learning` **[A2]** | Outcome labels, attribution, IC drift, hypothesis compiler and evaluator | No |
+| Learning | `trader.agents.research` **[A2]** | Research Analyst: proposes hypotheses and lessons | Yes |
+| Research | `backtest/`, `evals/` **[A1]** | Backtester, IC and event-study reports, trial registry | No |
 | Cross-cutting | `trader.schemas`, `trader.observability`, `config` | Contracts, logs and traces, settings | No |
 
 ### Allowed dependencies
@@ -32,64 +43,137 @@ Status: **Draft, awaiting approval.** Implements `specs/00-product/requirements.
 schemas      <- everything
 config       <- everything
 data         <- signals, agents, backtest, portfolio
-signals      <- agents, graph, backtest
-portfolio    <- risk, execution, agents, graph
+signals      <- agents, graph, backtest      [A1] (signals imports only schemas, config, data)
+portfolio    <- risk, execution, construction, agents, graph
+construction <- graph, backtest              [A1] (construction imports only schemas, config, portfolio)
 risk         <- graph, execution          (risk imports only schemas, config, portfolio)
 execution    <- graph                      (execution imports only schemas, config, portfolio, risk)
+learning     <- graph, backtest              [A2] (learning imports only schemas, config, data, signals)
 agents       <- graph
 graph        <- entrypoints only
 ```
 
-Forbidden (CI-enforced): `risk` or `execution` importing `agents`, `graph`, `anthropic`, `langchain`, `langgraph`.
+Forbidden (CI-enforced):
+
+- `risk`, `execution` or **[A1]** `construction` importing `agents`, `graph`, `anthropic`, `langchain`, `langgraph`.
+- **[A1]** `agents` importing `execution`, `risk` or `construction`. Agents see candidates and verdicts only through `RunState`. This contract is not in `pyproject.toml` yet; add it in its own PR.
+- **[A2]** `learning` importing `agents`, `graph` or LLM SDKs; `agents` importing `learning`. The Research Analyst reaches the evaluator only through tools wired up in `trader.graph`.
 
 ## 3. Core contracts
 
-Implemented in `src/trader/schemas/core.py`. Summary:
+Implemented in `src/trader/schemas/core.py`. Rows marked [A1] are proposed and not yet implemented. Summary:
 
 | Model | Key fields | Produced by | Consumed by |
 | --- | --- | --- | --- |
-| `QuantSignal` | `signal_id`, `ticker`, `as_of`, `name`, `value` | Quant service | Portfolio Manager, backtest |
-| `EventSignal` | `signal_id`, `ticker`, `as_of`, `source_ids`, `sentiment`, `materiality`, `category`, `summary`, `model_id` | Announcements Analyst | Portfolio Manager, Risk Reviewer |
-| `FundamentalSignal` | `signal_id`, `ticker`, `as_of`, `thesis`, `stance`, `model_id` | Fundamentals Analyst | Portfolio Manager |
-| `OrderProposal` | `proposal_id`, `ticker`, `side`, `quantity`, `limit_price`, `confidence`, `rationale`, `signal_ids` | Portfolio Manager | Risk Reviewer, Risk Engine |
+| `QuantSignal` **[A1]** | `signal_id`, `ticker`, `as_of`, `name`, `value`, `source_ids` (new) | Quant service | Feature layer, backtest |
+| `EventSignal` | `signal_id`, `ticker`, `as_of`, `source_ids`, `sentiment`, `materiality`, `category`, `summary`, `model_id` | Announcements Analyst | Feature layer, Portfolio Manager, Risk Reviewer |
+| `FundamentalSignal` **[A1]** | `signal_id`, `ticker`, `as_of`, `thesis`, `stance`, `model_id`, `source_ids` (new) | Fundamentals Analyst | Feature layer, Portfolio Manager |
+| `AlphaScore` **[A1]** | `ticker`, `as_of`, `score`, `contributions` (feature name to weighted z-score), `signal_ids`, `model_version` | Alpha model | Constructor, Portfolio Manager, dashboard |
+| `TargetWeight` **[A1]** | `ticker`, `weight` (Decimal), `alpha_score`, `vol_forecast` | Constructor | Constructor, dashboard |
+| `TargetPortfolio` **[A1]** | `as_of`, `weights`, `gross_exposure`, `vol_target`, `forecast_vol`, `rebalance_kind` (`scheduled` or `event`), `constructor_version` | Constructor | Portfolio Manager, dashboard, backtest |
+| `MarketContext` **[A1]** | `as_of`, per ticker: `last_close`, `adv_20d`, `sector` | Data layer | Constructor, Risk Engine |
+| `OrderProposal` **[A1]** | `proposal_id`, `ticker`, `side`, `quantity`, `limit_price`, `confidence` (optional; not used for sizing), `rationale`, `signal_ids`, `target_weight` (new) | Constructor, then the PM-decision step | Risk Reviewer, Risk Engine |
+| `PMDecision` **[A1]** | `proposal_id`, `action` (`keep`, `reduce`, `drop`), `scale` (0 to 1), `rationale`, `signal_ids` | Portfolio Manager | PM-decision step |
 | `Review` | `proposal_id`, `vetoed`, `reason` | Risk Reviewer | Risk Engine |
 | `RiskVerdict` | `verdict_id`, `proposal_id`, `approved`, `reason_code`, `detail` | Risk Engine | Execution, dashboard |
 | `Order` | `client_order_id`, `verdict_id`, `ticker`, `side`, `quantity`, `limit_price`, `status` | Execution | Portfolio, dashboard |
 | `Fill` | `client_order_id`, `quantity`, `price`, `fees`, `filled_at` | Broker adapter | Portfolio |
-| `PortfolioSnapshot` | `as_of`, `cash`, `positions`, `equity`, `peak_equity`, `daily_pnl` | Portfolio | Risk, agents |
-| `RunState` | all of the above plus `run_id`, `as_of`, `mode`, `traces`, `cost_aud` | Graph | All nodes |
+| `PortfolioSnapshot` | `as_of`, `cash`, `positions`, `equity`, `peak_equity`, `daily_pnl` | Portfolio | Risk, constructor, agents |
+| `OutcomeLabel` **[A2]** | `ticker`, `as_of`, `candidate_id` (optional), `stage` (`universe`, `candidate`, `dropped`, `vetoed`, `rejected`, `unfilled`, `filled`), `abn_ret_1d`, `abn_ret_5d`, `abn_ret_21d` | Learning | Learning report, Research Analyst |
+| `Hypothesis` **[A2]** | `hypothesis_id`, `spec` (grammar expression, section 13.3), `expected_sign`, `horizon_days`, `rationale`, `model_id` | Research Analyst | Hypothesis evaluator |
+| `HypothesisResult` **[A2]** | `hypothesis_id`, `trial_id`, `ic`, `ic_tstat`, `deflated_sharpe`, `post_cutoff_ic`, `post_cutoff_tstat`, `contaminated`, `passed` | Hypothesis evaluator | Research Analyst, learning report |
+| `Lesson` **[A2]** | `lesson_id`, `target_agent`, `text`, `evidence_ids` | Research Analyst | Human review, then a prompt file |
+| `DrawdownState` **[A2]** | `as_of`, `abs_drawdown`, `rel_drawdown`, `derisk_active`, `halt_active`, `shadow` (true in paper) | Portfolio | Risk Engine, constructor, dashboard |
+| `RunState` **[A1]** | all of the above plus `run_id`, `as_of`, `mode`, `traces`, `cost_aud`; new: `market_context`, `alpha_scores`, `target_portfolio`, `candidates`, `pm_decisions` | Graph | All nodes |
 
-Money fields use `Decimal`. Datetimes are timezone-aware.
+Money fields and portfolio weights use `Decimal`. Datetimes are timezone-aware. Signal and alpha values are floats.
 
 ## 4. Risk engine
 
-- Input: `OrderProposal`, `PortfolioSnapshot`, market context (last close, 20-day ADV, sector map), `RiskLimits`.
+- Input: `OrderProposal`, `PortfolioSnapshot`, `MarketContext` (last close, 20-day ADV, sector map), `RiskLimits`.
 - Output: `RiskVerdict`.
 - Checks run in a fixed order; the first failure wins and its reason code is returned:
   `KILL_SWITCH`, `DRAWDOWN_HALT`, `DAILY_LOSS_HALT`, `RESTRICTED`, `NOT_IN_UNIVERSE`, `MAX_ORDERS`, `PRICE_DEVIATION`, `INSUFFICIENT_CASH`, `MAX_POSITION`, `MAX_SECTOR`, `MAX_POSITIONS`, `LIQUIDITY`.
-- Sells that reduce exposure bypass `DAILY_LOSS_HALT` and sizing checks but not `KILL_SWITCH`.
-- Pure function of its inputs; no I/O, no clock reads (time is passed in).
+- Sells that reduce exposure bypass `DAILY_LOSS_HALT`, **[A2]** both drawdown halts, and sizing checks, but not `KILL_SWITCH`.
+- Pure function of its inputs; no I/O, no clock reads (time is passed in). **[A2]** The trading mode and `DrawdownState` are inputs.
+- **[A1]** The constructor (section 11) sizes below these limits so the risk engine acts as a backstop, not a sizing tool.
+
+### 4.1 Drawdown protection [A2]
+
+Behaviour by mode:
+
+| Mode | Behaviour |
+| --- | --- |
+| Paper | No halt and no de-risk. `DrawdownState.shadow = true`. The live rules are evaluated every day and each would-be event is recorded (FR-RISK-7) and shown on the dashboard. |
+| Live, enabled | Three tiers, below. |
+| Live, explicitly disabled | No drawdown rules. Allowed only as a deliberate choice in `limits.yaml` (FR-RISK-8). |
+
+Three tiers in live mode:
+
+| Tier | Trigger (proposed default) | Effect | Ends when |
+| --- | --- | --- | --- |
+| De-risk | Absolute drawdown of 10% | Constructor scales its volatility target by 0.5 (FR-DEC-11) | Absolute drawdown recovers to 5% |
+| Absolute halt | Absolute drawdown of 20% | Risk engine rejects buys with `DRAWDOWN_HALT` | A human resets it |
+| Relative halt | Drawdown against the benchmark of 10% | Risk engine rejects buys with `RELATIVE_DRAWDOWN_HALT` (new reason code) | A human resets it |
+
+Definitions, with `W` the strategy's equity and `B` the benchmark total-return series (the ASX 200 Accumulation Index, or the proxy chosen in ADR 0004), both measured from the start or from the last human reset:
+
+```
+abs_drawdown(t) = 1 - W(t) / max over s <= t of W(s)
+R(t)            = W(t) / B(t)
+rel_drawdown(t) = 1 - R(t) / max over s <= t of R(s)
+```
+
+Why these levels:
+- A long-only ASX portfolio routinely falls 10% in ordinary corrections. A 10% hard halt would stop trading on market moves, so 10% only triggers the de-risk tier.
+- The 20% absolute halt caps losses in a crash or a malfunction.
+- The relative halt catches the case that matters most for this project: the strategy failing while the market is fine.
+- Hysteresis on the de-risk tier (on at 10%, off at 5%) stops it switching back and forth.
+
+Proposed `config/limits.yaml` shape. **Not applied.** The M3 risk engine issue must name these values (CLAUDE.md rule 3). It replaces the current `drawdown_halt_pct` key.
+
+```yaml
+drawdown:
+  paper:
+    halt: false              # shadow events only
+  live:
+    halt: true               # explicit choice required before live (FR-RISK-8)
+    absolute_pct: 0.20
+    relative_pct: 0.10
+    derisk_pct: 0.10
+    derisk_recover_pct: 0.05
+    derisk_vol_scale: 0.5
+```
+
+The daily loss halt (FR-RISK-3) is unchanged and applies in both modes.
 
 ## 5. Execution
 
 - `BrokerAdapter` protocol: `place(order) -> Order`, `cancel(client_order_id)`, `open_orders()`, `positions()`, `fills(since)`.
-- Implementations: `SimulatorAdapter` (fills at next open within limit, configurable slippage) and `IbkrPaperAdapter` (via `ib_async` to IB Gateway).
+- Implementations: `SimulatorAdapter` and `IbkrPaperAdapter` (via `ib_async` to IB Gateway).
+- **[A1]** Simulator fill rule for a day limit order with limit `L` on the next session's bar (open `O`, low `Lo`, high `Hi`):
+  - Buy: if `O <= L`, fill at `O`. Else if `Lo` is at least one price step below `L`, fill at `L`. Else the order expires unfilled.
+  - Sell: the mirror image, using `Hi`.
+  - Requiring the price to trade through by one step, not just touch `L`, is a deliberately conservative assumption about queue position.
+  - Slippage and fees come from the cost model. The backtester uses the same function.
 - `client_order_id = f"{run_id}-{proposal_id}"`; re-placing the same id is a no-op.
 - Execution refuses any order without an approved `RiskVerdict` whose `proposal_id` matches.
 
 ## 6. Orchestration
 
-LangGraph `StateGraph[RunState]` with nodes:
+LangGraph `StateGraph[RunState]` with nodes **[A1]**:
 
 ```
 ingest -> quality_gate -> [quant_signals, announcements_analyst, fundamentals_analyst]
-       -> portfolio_manager -> risk_reviewer -> risk_engine -> (approval_queue | execution)
-       -> post_trade
+       -> features -> alpha_model -> portfolio_constructor
+       -> portfolio_manager -> apply_pm_decisions -> risk_reviewer -> risk_engine
+       -> (approval_queue | execution) -> post_trade
 ```
 
+- `apply_pm_decisions` is deterministic. Final buy quantity is `floor(candidate_quantity * scale)`, and `drop` means scale 0. Sells pass through unchanged; the Portfolio Manager may annotate them but not alter them. **[A2]** A candidate with no valid `PMDecision` is kept unchanged, and the fallback is recorded in the trace (FR-DEC-10).
 - Checkpointer: SQLite file per environment.
 - Budget guard wraps every LLM node; exceeding `LLM_DAILY_BUDGET_AUD` aborts the run cleanly.
-- Scheduler: APScheduler in the `runner` container (18:00 run, 10:30 reconcile, Australia/Sydney time).
+- Scheduler: APScheduler in the `runner` container (18:00 run, 10:30 reconcile, Australia/Sydney time). **[A2]** Weekly learning run on Saturday at 09:00 (section 13).
 
 ## 7. LLM usage
 
@@ -101,13 +185,273 @@ ingest -> quality_gate -> [quant_signals, announcements_analyst, fundamentals_an
 
 - DuckDB database `data/trader.duckdb` with Parquet for raw drops under `data/raw/` (git-ignored).
 - Tables: `prices_raw`, `prices_adj`, `corporate_actions`, `index_membership`, `announcements`, `news`, `signals`, `proposals`, `reviews`, `verdicts`, `orders`, `fills`, `snapshots`, `runs`, `llm_calls`.
+- **[A1]** Additional tables: `dividends` (with franking percentage), `delistings`, `sectors` (point-in-time), `features`, `alpha_models` (weights and version), `alpha_scores`, `target_portfolios`, `pm_decisions`, `research_trials`, `holdout_log`.
+- **[A2]** Additional tables: `outcome_labels`, `hypotheses`, `hypothesis_results`, `lessons`, `learning_reports`, `drawdown_state`.
 
 ## 9. Deployment
 
 Docker Compose on a VPS: `ib-gateway`, `runner` (scheduler and graph), `dashboard` (Streamlit, Tailscale-only access). Secrets via environment. GitHub Actions for CI; a scheduled workflow for the ops agent.
 
-## 10. Open design questions
+## 10. Quant signals and alpha model [A1]
 
-- End-of-day data vendor and announcements source (decide in M0, record as ADR).
-- Sector classification source (GICS licensing vs a free approximation).
+All parameters below are defaults that live in settings, not constants in code. `t` is the decision date (after the close). Returns are daily total returns from adjusted prices.
+
+### 10.1 Price-based signals (FR-SIG-1)
+
+| Signal | Definition | Sector-neutral |
+| --- | --- | --- |
+| `mom_12_1` | Cumulative return from `t-252` to `t-21` trading days | No (kept as the naive reference) |
+| `resid_mom_12_1` | See below | Yes, by construction |
+| `vol_fcst` | EWMA volatility of daily returns, `lambda = 0.94`, annualised by `sqrt(252)`, clipped to [10%, 80%] | Not a ranking signal; used for sizing |
+| `low_vol` | Negative of 252-day realised volatility | Yes |
+| `rev_5d` | Negative of the 5-day return. Research only until it passes the signal gate. | Yes |
+
+Residual momentum (Blitz, Huij and Martens, 2011):
+
+1. Use monthly returns. Sector return `r_S` is the equal-weighted return of the stock's sector excluding the stock itself. Orthogonalise `r_S` against the market return `r_M`, because banks and miners dominate both.
+2. Over the trailing 36 months (minimum 24), estimate `r_i = a + b_M r_M + b_S r_S_orth + e_i`.
+3. `resid_mom_12_1 = sum(e_i over months t-12 to t-2) / std(e_i over the same months)`.
+4. A ticker with less than 24 months of history gets no value and is treated as neutral (z = 0).
+
+### 10.2 Standardisation (FR-SIG-5)
+
+For each signal and date: winsorise at the 1st and 99th percentile across the universe, z-score, then (where marked) subtract the sector mean of the z-scores. Missing values become 0 after standardisation.
+
+### 10.3 LLM features (FR-SIG-6)
+
+Event feature for ticker `i` on date `t`:
+
+```
+event_i(t) = sum over events k of  s_k * w(m_k) * 0.5 ** ((t - t_k) / h)
+```
+
+- `s_k` is the sentiment and `m_k` the materiality. Weights: `w(low) = 0.25`, `w(medium) = 0.5`, `w(high) = 1.0`.
+- `h = 5` trading days is the half-life.
+- `t_k` is the first decision date on which the event is visible. An announcement at 08:30 on day D is first visible at the 18:00 run on day D and first tradable at the open on D+1.
+- Most tickers have no events on most days, so the feature is not z-scored cross-sectionally. It is divided by a scale constant estimated on the training window, the standard deviation of its non-zero values.
+
+Fundamental feature: `stance` mapped to {-1, 0, 1}, held until the next weekly update.
+
+The mapping version is recorded on every feature row.
+
+### 10.4 Alpha model (FR-SIG-7)
+
+```
+alpha_i(t) = sum over features f of  w_f * z_i,f(t)
+
+w_f = (1 - kappa) * w_f_ic + kappa * (1 / F_active)
+w_f_ic = max(IC_f, 0) / sum over g of max(IC_g, 0)
+```
+
+- `IC_f` is the mean 21-day rank IC of feature `f` over the estimation window (default: all available history, at least 36 monthly observations).
+- `F_active` counts features with `IC_f > 0`. Features with `IC_f <= 0` get `w_f = 0`.
+- `kappa = 0.5` shrinks toward equal weights. With this little data, estimated IC differences are mostly noise.
+- **Embargo:** an IC observation at date `s` uses returns up to `s + h`. Weights fitted at date `t` may only use observations with `s + h < t`.
+- Refit quarterly. Each fit is stored in `alpha_models` with a version, and every `AlphaScore` records the version it used.
+
+The "price-only alpha model" in the ablation uses only the price-based features that pass the signal gate.
+
+### 10.5 Signal gate (FR-SIG-8)
+
+A signal enters the alpha model when its 21-day rank IC has a Newey-West t-statistic of at least 2 on the research window (holdout excluded), and its standalone top-N backtest is positive after costs. The gate result and its date are stored with the signal definition.
+
+## 11. Portfolio construction [A1]
+
+`trader.construction` is a pure function of `AlphaScore`s, volatility forecasts, a covariance estimate, `MarketContext`, `PortfolioSnapshot` and settings. Default parameters:
+
+| Parameter | Default | Matching risk limit |
+| --- | --- | --- |
+| Names held `N` | 12 | `max_open_positions` 15 |
+| Name cap | 8% | `max_position_pct` 10% |
+| Sector cap | 25% | `max_sector_pct` 30% |
+| Liquidity cap | 0.8% of 20-day ADV | `max_adv_participation_pct` 1% |
+| Limit price offset | 1% from last close | `max_price_deviation_pct` 3% |
+| Volatility target | 15% annualised | none |
+| No-trade band | 2% of equity | none |
+| Rank buffer | hold until rank falls below `2N` | none |
+| Minimum order value | A$1,000 | none |
+
+### 11.1 Scheduled rebalance (default: first trading day of the month)
+
+1. **Eligible:** in the universe at `t`, not restricted, alpha available.
+2. **Select:** keep current holdings ranked within `2N`. Fill the remaining slots, up to `N` names, with the highest positive alpha.
+3. **Raw weights:** `w_i = (1 / vol_i) / sum over j of (1 / vol_j)`.
+4. **Caps:** apply the name and sector caps by iterative redistribution. Weight that cannot be placed stays in cash.
+5. **Volatility target:**
+   - `sigma_p = sqrt(w' Sigma w)`, where `Sigma` is the Ledoit-Wolf shrunk covariance of 252 daily returns (shrinkage target: constant correlation).
+   - Scale all weights by `g = min(1, vol_target / sigma_p)`.
+   - Tickers with under 126 days of history use their volatility forecast and the average pairwise correlation.
+6. **Liquidity:** reduce any weight whose trade would exceed the liquidity cap.
+7. **Trades:** `dw_i = w_i - w_current_i`. Skip if `|dw_i|` is below the no-trade band, unless the target is zero (full exit). Skip if the notional is below the minimum order value.
+8. **Cash:** sells first. Buys are funded only from settled cash; ASX settlement is T+2. If cash is short, fill buys in alpha order.
+9. **Orders:**
+   - Quantity is `floor(|dw_i| * equity / limit_price)`.
+   - Limit price is `last_close * (1 + offset)` for buys and `last_close * (1 - offset)` for sells, rounded to the ASX price step.
+   - The rationale is a template showing the alpha score, its top contributions, and the target and current weights.
+
+### 11.2 Event days (between rebalances)
+
+Only tickers with a new medium or high materiality event signal, and exits, are considered:
+
+- A held ticker whose alpha drops out of the top `2N` or turns negative is sold to zero.
+- An unheld ticker whose alpha now ranks in the top `N` is bought to its inverse-volatility weight at the current scale `g`, subject to the caps and available cash.
+- Other weights are not touched.
+
+### 11.3 Later (not v1)
+
+Mean-variance optimisation with an explicit turnover penalty and a factor risk model, once the baseline evidence justifies the added complexity.
+
+## 12. Evaluation methods [A1]
+
+### 12.1 Information coefficient (FR-EVAL-5)
+
+- Spearman rank correlation, across the universe on date `t`, between the signal and the forward return from the open on `t+1` to the close on `t+h`, for `h` in {1, 5, 21}.
+- Reported as the mean, with a Newey-West t-statistic using `h - 1` lags because daily-sampled horizons overlap.
+- Also reported by year and by sector, with signal turnover (one minus the rank autocorrelation of the signal day to day).
+
+Rough statistical power for a 200-stock universe, where the standard deviation of IC over time is about 0.10:
+
+| Sample | Smallest mean IC detectable at t = 2 |
+| --- | --- |
+| 36 monthly observations | about 0.033 |
+| 120 monthly observations | about 0.018 |
+| 63 daily observations, 1-day horizon (3 months forward) | about 0.02 |
+
+### 12.2 Event study (FR-EVAL-6)
+
+- **Abnormal return:** `AR = r_i - beta_i * r_M`, with `beta_i` estimated over trading days -260 to -11 before the event.
+- **Two windows:**
+  - The *market reaction*: from the last close before publication.
+  - The *tradable* window: from the open after the first decision run that sees the event.
+  - The gap between them shows how much of the move the daily cadence misses.
+- **Buckets and uncertainty:** buckets are sentiment sign by materiality. Confidence intervals use standard errors clustered by date.
+
+### 12.3 Strategy metrics and uncertainty (FR-EVAL-7, FR-EVAL-9)
+
+- **Benchmark regression:** regress daily strategy returns on the S&P/ASX 200 Accumulation Index to get beta, alpha with its t-statistic, tracking error and information ratio.
+- **Comparing variants:** use the *active return series* (variant minus reference), not two separate Sharpe ratios. The variants are highly correlated, and the difference series is what tests whether one is better.
+- **Sharpe standard error:** approximately `sqrt((1 + SR^2 / 2) / T)`, with SR annualised and T in years (Lo, 2002, for independent returns). Reported intervals use a stationary block bootstrap, which allows for autocorrelation and fat tails.
+- **Minimum detectable annualised Sharpe** (95% two-sided, true Sharpe 0):
+
+| Length | Minimum detectable Sharpe |
+| --- | --- |
+| 3 months | 3.9 |
+| 1 year | 2.0 |
+| 3 years | 1.1 |
+| 10 years | 0.62 |
+| 15 years | 0.51 |
+
+Three months of forward trading cannot rank strategies by Sharpe. Forward results are therefore judged mainly on IC, event-study and operational metrics, with strategy returns reported for completeness.
+
+### 12.4 Multiple testing (FR-EVAL-8)
+
+- Every research backtest writes a row to `research_trials`: config hash, config, code commit, data window, metrics and timestamp.
+- Reports show the deflated Sharpe ratio (Bailey and López de Prado, 2014), using per-period Sharpe `SR`, skew `g3`, kurtosis `g4` and `T` observations:
+
+```
+DSR = Phi( (SR - SR0) * sqrt(T - 1) / sqrt(1 - g3 * SR + (g4 - 1) / 4 * SR^2) )
+SR0 = sqrt(Var[SR_trials]) * ((1 - gamma) * Phi_inv(1 - 1/N) + gamma * Phi_inv(1 - 1/(N * e)))
+```
+
+`N` is the number of trials, `gamma` is the Euler-Mascheroni constant (about 0.5772), and `Var[SR_trials]` is the variance of Sharpe ratios across trials.
+
+### 12.5 Fill analysis and calibration (FR-EVAL-10, FR-EVAL-11)
+
+- **Fill analysis:** fill rate by signal bucket. Forward 5-day and 21-day returns of filled versus unfilled orders. A large gap in favour of unfilled orders means the limit-price policy is selecting the wrong trades (adverse selection).
+- **Calibration:** reliability curve and Brier score of `confidence` against whether the proposal's 21-day return beat the benchmark. Run only while proposals carry a confidence value.
+
+### 12.6 Holdout (FR-EVAL-12)
+
+The final 12 months are excluded from research accessors by default. Opening the holdout needs an explicit flag, writes a row to `holdout_log`, and is expected to happen once per pre-registered configuration.
+
+### 12.7 Ablation variants (FR-EVAL-3)
+
+| Variant | Definition |
+| --- | --- |
+| Naive baseline | Raw `mom_12_1`, top 15, equal weight, monthly rebalance (the original M2 baseline) |
+| Price-only alpha | Alpha model with gated price features, through the constructor |
+| Plus events | Price-only alpha plus the event feature |
+| Plus fundamentals | Price-only alpha plus the fundamental feature |
+| Full alpha | All gated features |
+| Full agent | Full alpha plus Portfolio Manager review and Risk Reviewer vetoes |
+| References | ASX 200 Accumulation Index; buy-and-hold of the initial universe |
+
+## 13. Learning loop [A2]
+
+The Research Analyst learns from trades and outcomes and looks for new patterns. It is a researcher, not a trader: it can observe, propose and test, but only a human can change what the system trades. Rationale and alternatives: ADR 0006.
+
+### 13.1 What learns automatically, and what needs a human
+
+| Change | How | Human approval |
+| --- | --- | --- |
+| Feature weights in the alpha model | Quarterly deterministic refit (section 10.4) | No; the method is already approved |
+| A new feature or pattern | Hypothesis, evaluator, gate, then a GitHub issue (FR-LRN-7) | Yes |
+| A lesson in an agent prompt | Proposed `Lesson`, then a merged prompt file (FR-LRN-8) | Yes |
+| Removing or down-weighting a decaying feature | Drift alert issue (FR-LRN-9) | Yes |
+| Limits, risk checks, execution | Never touched by the learning loop | Yes, as always |
+
+### 13.2 Weekly run
+
+A separate LangGraph graph (`learning_graph`), run on Saturday mornings:
+
+```
+label_outcomes -> learning_report -> research_analyst -> evaluate_hypotheses
+              -> research_analyst (review results) -> open_issues
+```
+
+1. `label_outcomes` (deterministic) writes `OutcomeLabel` rows for every ticker and every candidate whose 1, 5 and 21-day windows completed that week. Abnormal returns use the beta method in section 12.2. Labelling every candidate, including dropped, vetoed and unfilled ones, matters because the portfolio makes only a few hundred trades a year. Patterns found in executed trades alone would be mostly noise.
+2. `learning_report` (deterministic) computes FR-LRN-3: attribution, Portfolio Manager and Risk Reviewer value added (mean outcome of kept versus dropped, with confidence intervals), rolling 6-month IC per feature against its long-run IC, and fill analysis.
+3. `research_analyst` (LLM) reads the report and proposes at most 5 `Hypothesis` objects and any `Lesson`s. Its tools are read-only: summary tables, outcome labels and the trial history, with the holdout excluded. It cannot see raw announcement text except through the standard untrusted-data wrapper.
+4. `evaluate_hypotheses` (deterministic) compiles each spec into a feature and runs the IC report and the signal gate. It logs a trial for each, and computes the deflated Sharpe ratio against the total number of trials the Research Analyst has ever made.
+5. The Research Analyst reviews the results and writes the weekly summary. `open_issues` opens a GitHub issue, labelled `learning`, for each passing hypothesis, each lesson and each drift alert.
+
+### 13.3 Hypothesis grammar
+
+Hypotheses are data, not code. A spec is a small expression tree over approved building blocks, validated by Pydantic and compiled by `trader.learning`:
+
+| Node | Examples |
+| --- | --- |
+| Base series | `ret(window)`, `vol(window)`, `volume_ratio(short, long)`, `gap(open, prev_close)`, `feature(name)` |
+| Event filter | `event(category=..., materiality=..., sentiment_sign=..., within_days=...)` |
+| Transform | `zscore`, `sector_neutral`, `rank`, `decay(half_life)`, `lag(days)` |
+| Combination | `product(a, b)`, `difference(a, b)`, `condition(a, regime)` where regime is `market_vol_high` or `market_trend_down` |
+
+Example: "capital raises in stocks with strong momentum underperform over the next 21 days" becomes:
+
+```
+product(event(category="capital_raise", within_days=5), zscore(feature("mom_12_1")))
+```
+
+with expected sign negative and a 21-day horizon. The grammar has a fixed depth limit (3) and node count limit (8) to bound the search.
+
+### 13.4 Guarding against false discoveries
+
+- **Trial counting:** every hypothesis is a trial. The deflated Sharpe ratio and the gate both get harder as the Research Analyst tests more ideas.
+- **Contamination:** the model may already know which historical patterns worked, so results on data before the model knowledge cutoff are marked contaminated (FR-LRN-6). Promotion needs a pass on post-cutoff data. In practice this means candidates wait for enough forward data, typically months. That is by design.
+- **Holdout:** the holdout is never visible to the learning loop.
+- **Budget:** a monthly trial cap (default 20) and a separate LLM budget (default A$10 a month) in settings (FR-LRN-10).
+
+### 13.5 Lessons
+
+A `Lesson` is a short, evidence-backed instruction for the Portfolio Manager or Risk Reviewer, for example: "Dropped candidates with a pending capital raise outperformed kept ones; do not drop solely for a raise." After human approval, a lesson is added to the next prompt version (`prompts/<agent>/v<N+1>.md`). Because the prompt version is part of the LLM cache key, replays stay reproducible. The ablation reports results with and without lessons.
+
+## 14. Open design questions
+
+Resolved by the owner (A2, 2026-12-13):
+
+- The Portfolio Manager can never increase a candidate's size (FR-DEC-1).
+- Invalid or missing Portfolio Manager output keeps the constructor's candidates (FR-DEC-10).
+- Drawdown: none in paper, shadow events only; tiered protection available in live (section 4.1).
+- The price-deviation limit (3%) and limit-price offset (1%) stay as they are. FR-EVAL-10 evidence will be reviewed before any change.
+- The constructor defaults in section 11 are accepted.
+- Data sources: the free stack in ADR 0004 (accepted). Universe is a liquidity proxy; historical backtests carry survivorship bias; a paid source is reconsidered after M2.
+- Live drawdown option: built and tested in M3 alongside paper. Switching to live stays a separate decision (M7, ADR 0003 unchanged).
+- The learning loop never promotes on its own (ADR 0006, accepted).
+
+Still open:
+
+- Sector classification source (GICS licensing vs a free approximation). Needed for sector neutralisation, residual momentum and the risk check.
 - Whether the Risk Reviewer runs on a different model family from the Portfolio Manager for independence.
+- Point-in-time fundamentals for the quality signal (FR-SIG-9): available from the chosen vendor or deferred.
+- A market trend overlay (cut exposure when the index is below its 10-month average) is a candidate for the ablation only, not v1 behaviour.
+- **[A2]** Default levels for drawdown protection (section 4.1) and learning-loop budgets (section 13.4).

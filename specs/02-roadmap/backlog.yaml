@@ -5,9 +5,9 @@ milestones:
   - title: "M0 Foundations"
     description: "Repo, CLAUDE.md, specs, CI, CODEOWNERS, Claude GitHub Action, accounts, data vendor. Gate: CI green; specs approved; first agent-authored PR merged."
   - title: "M1 Data layer"
-    description: "Ingestion, DuckDB storage, point-in-time universe, corporate actions. Gate: 5 years of daily history loaded; data-quality tests pass."
+    description: "Ingestion, DuckDB storage, point-in-time universe and sectors, corporate actions, delistings. Gate: at least 10 years (target 15) of daily history loaded; data-quality tests pass."
   - title: "M2 Quant baseline"
-    description: "Signal service, backtester, cost model, walk-forward reports. Gate: reproducible baseline backtest report after costs."
+    description: "Signal service, alpha model, portfolio constructor, backtester, cost model, IC and walk-forward reports. Gate: reproducible baseline backtest report after costs, with IC report and trial registry."
   - title: "M3 Risk and execution"
     description: "Risk engine, simulator, IBKR paper adapter, reconciliation, kill switch."
   - title: "M4 Signal agents"
@@ -139,7 +139,7 @@ issues:
       **Acceptance criteria**
       - [ ] No accessor returns rows with a published or effective timestamp after `as_of`
       - [ ] Property-based test with hypothesis proves the no-look-ahead rule
-      - [ ] Universe reflects index membership on the given date
+      - [ ] Universe is the liquidity proxy in FR-DATA-6 (top 200 by trailing 3-month median traded value, rebuilt quarterly) as of the given date
 
   - key: M1-3
     title: "Price ingestion job with corporate-action adjustment"
@@ -150,8 +150,8 @@ issues:
       Ingest daily OHLCV from the source chosen in the data-sources ADR into `prices_raw`, apply splits and dividends into `prices_adj`. Implements FR-DATA-1 and FR-DATA-3.
 
       **Acceptance criteria**
-      - [ ] Source client behind a `PriceSource` protocol, with a fake for tests
-      - [ ] Backfill command loads 5 years for the universe
+      - [ ] Source client behind a `PriceSource` protocol, with a fake for tests; Yahoo (`yfinance`) backfill client with local cache, throttling and retries (ADR 0004)
+      - [ ] Backfill command loads at least 10 years (target 15) for the universe; length set in settings (FR-DATA-7)
       - [ ] Re-running a day is idempotent
       - [ ] Adjustment verified against at least one known split in a fixture
 
@@ -181,6 +181,20 @@ issues:
       - [ ] Thresholds in settings
       - [ ] Each check has a failing and a passing fixture test
 
+  - key: M1-6
+    title: "Delistings, dividends and point-in-time sectors"
+    milestone: "M1 Data layer"
+    labels: ["agent-ready", "type:feature", "area:data"]
+    depends_on: ["M1-1", "M0-3"]
+    body: |
+      Store delistings with final returns, cash dividends with franking percentage, and point-in-time sector classification. Implements FR-DATA-3 (dividends), FR-DATA-8 and FR-DATA-9. See design section 8.
+
+      **Acceptance criteria**
+      - [ ] `delistings`, `dividends` and `sectors` tables with point-in-time accessors taking `as_of`
+      - [ ] Delistings collected forward from the ASX delisted list; accessors return delisting returns where recorded
+      - [ ] Sector accessor returns the classification that applied on the given date
+      - [ ] Tests with fixtures covering a delisting, a franked dividend and a sector change
+
   # ---------------- M2 Quant baseline ----------------
   - key: M2-1
     title: "Quant signal service"
@@ -188,11 +202,14 @@ issues:
     labels: ["agent-ready", "type:feature", "area:signals"]
     depends_on: ["M1-2"]
     body: |
-      Implement FR-SIG-1: 12-1 month momentum, 5-day mean reversion, volatility regime. Output `QuantSignal` rows.
+      Implement FR-SIG-1, FR-SIG-4 and FR-SIG-5 as specified in design sections 10.1 and 10.2: raw 12-1 momentum, residual 12-1 momentum, EWMA volatility forecast, low volatility and 5-day reversal (research only). Output `QuantSignal` rows and standardised z-scores.
 
       **Acceptance criteria**
       - [ ] Pure functions over a price frame; no I/O inside signal maths
       - [ ] Uses only data at or before `as_of`
+      - [ ] Residual momentum orthogonalises sector returns against the market and requires 24 months of history
+      - [ ] Standardisation winsorises, z-scores and sector-neutralises as specified
+      - [ ] Every `QuantSignal` carries `source_ids`
       - [ ] Unit tests with hand-computed fixtures
 
   - key: M2-2
@@ -207,29 +224,112 @@ issues:
       - [ ] `estimate_cost(order, market_context) -> Decimal`
       - [ ] Tests for minimum brokerage and large-order slippage
 
+  - key: M2-5
+    title: "Schema amendments for alpha scores, construction and PM decisions"
+    milestone: "M2 Quant baseline"
+    labels: ["agent-ready", "type:feature", "area:signals"]
+    depends_on: ["M0-1"]
+    body: |
+      Add the [A1] contracts from design section 3 to `trader.schemas`: `AlphaScore`, `TargetWeight`, `TargetPortfolio`, `MarketContext`, `PMDecision`, `source_ids` on `QuantSignal` and `FundamentalSignal`, `target_weight` on `OrderProposal`, and the new `RunState` fields. Schema first (ADR 0002).
+
+      **Acceptance criteria**
+      - [ ] Weights and money as `Decimal`; datetimes timezone-aware
+      - [ ] `PMDecision.scale` in [0, 1]; `action` is keep, reduce or drop, and drop implies scale 0
+      - [ ] Tests for valid and invalid instances of each new model
+
+  - key: M2-6
+    title: "Volatility forecast and shrunk covariance"
+    milestone: "M2 Quant baseline"
+    labels: ["agent-ready", "type:feature", "area:signals"]
+    depends_on: ["M1-2"]
+    body: |
+      EWMA volatility forecast and Ledoit-Wolf covariance with a constant-correlation target, as in design sections 10.1 and 11.1.
+
+      **Acceptance criteria**
+      - [ ] Pure functions; uses only data at or before `as_of`
+      - [ ] Short-history tickers fall back to their volatility forecast and the average correlation
+      - [ ] Covariance is symmetric and positive semi-definite (property-based test)
+      - [ ] Parameters in settings
+
+  - key: M2-7
+    title: "Trial registry, holdout log and deflated Sharpe"
+    milestone: "M2 Quant baseline"
+    labels: ["agent-ready", "type:feature", "area:backtest"]
+    depends_on: ["M1-1"]
+    body: |
+      Implements FR-EVAL-8, FR-EVAL-9 and FR-EVAL-12 as in design sections 12.3, 12.4 and 12.6.
+
+      **Acceptance criteria**
+      - [ ] Every research backtest writes a `research_trials` row (config hash, config, commit, data window, metrics)
+      - [ ] Research accessors exclude the final 12 months unless an explicit flag is set; opening it writes `holdout_log`
+      - [ ] Deflated Sharpe and block-bootstrap confidence intervals, tested against hand-computed cases
+
+  - key: M2-8
+    title: "Signal research report: information coefficient and signal gate"
+    milestone: "M2 Quant baseline"
+    labels: ["agent-ready", "type:feature", "area:backtest"]
+    depends_on: ["M2-1", "M2-7"]
+    body: |
+      Implements FR-EVAL-5 and FR-SIG-8 as in design sections 10.5 and 12.1.
+
+      **Acceptance criteria**
+      - [ ] Mean rank IC at 1, 5 and 21 days with Newey-West t-statistics, by year and sector, plus signal turnover
+      - [ ] Gate result stored per signal with its date
+      - [ ] Report generated by one command into `reports/signals/`
+
+  - key: M2-9
+    title: "Alpha model with walk-forward weights"
+    milestone: "M2 Quant baseline"
+    labels: ["agent-ready", "type:feature", "area:signals"]
+    depends_on: ["M2-5", "M2-8"]
+    body: |
+      Implements FR-SIG-7 as in design section 10.4.
+
+      **Acceptance criteria**
+      - [ ] IC-weighted weights shrunk toward equal, zero for non-positive IC, refit quarterly
+      - [ ] Embargo: weights fitted at `t` use only IC observations whose return window ends before `t` (test proves it)
+      - [ ] Each fit stored in `alpha_models`; each `AlphaScore` records its model version and contributions
+
+  - key: M2-10
+    title: "Portfolio constructor"
+    milestone: "M2 Quant baseline"
+    labels: ["agent-ready", "type:feature", "area:signals"]
+    depends_on: ["M2-5", "M2-6", "M2-9"]
+    body: |
+      Implements FR-DEC-1 (constructor part), FR-DEC-5 to FR-DEC-8 as in design section 11, in a new `trader.construction` package.
+
+      **Acceptance criteria**
+      - [ ] Pure function; no imports from `trader.agents`, `trader.graph` or LLM SDKs (import-linter contract added)
+      - [ ] Inverse-volatility weights, name and sector caps, volatility target never above 100% gross, liquidity cap
+      - [ ] No-trade band, rank buffer, minimum order value, settled-cash funding
+      - [ ] Property-based tests: caps never exceeded, gross exposure at most 1, every proposal within risk limits for the default buffers
+
   - key: M2-3
     title: "Event-driven backtester"
     milestone: "M2 Quant baseline"
     labels: ["agent-ready", "type:feature", "area:backtest"]
-    depends_on: ["M2-1", "M2-2"]
+    depends_on: ["M2-1", "M2-2", "M2-7"]
     body: |
       Daily event loop: signals at close, limit orders for next open, fills via the same simulator logic the execution layer will use. Implements FR-EVAL-1.
 
       **Acceptance criteria**
-      - [ ] Uses point-in-time universe each day
+      - [ ] Uses point-in-time universe each day, including delisting returns where recorded; reports state the survivorship-bias caveat
       - [ ] Applies the cost model
+      - [ ] Uses the simulator fill rule in design section 5 and reports fill rates (FR-EVAL-1, FR-EVAL-10)
       - [ ] Deterministic given seed and data
-      - [ ] Outputs equity curve, trades and metrics (CAGR, Sharpe, max drawdown, turnover, hit rate)
+      - [ ] Outputs equity curve, trades and the metrics in FR-EVAL-7, with confidence intervals (FR-EVAL-9)
+      - [ ] Writes a trial registry row for every research run (needs M2-7)
 
   - key: M2-4
     title: "Baseline strategy and walk-forward report"
     milestone: "M2 Quant baseline"
     labels: ["agent-ready", "type:feature", "area:backtest"]
-    depends_on: ["M2-3"]
+    depends_on: ["M2-3", "M2-9", "M2-10"]
     body: |
-      Cross-sectional momentum, top-N equal weight, monthly rebalance. Walk-forward with a held-out final 12 months that is not used for tuning.
+      Two baselines (design section 12.7): the naive baseline (raw 12-1 momentum, top 15, equal weight, monthly rebalance) and the price-only alpha model through the portfolio constructor. Walk-forward with a held-out final 12 months that is not used for tuning. Needs M2-9 and M2-10 for the second baseline.
 
       **Acceptance criteria**
       - [ ] Report in `reports/baseline/` (markdown plus charts) generated by one command
       - [ ] Benchmark against ASX 200 accumulation index proxy and buy-and-hold
+      - [ ] Price-only alpha compared with the naive baseline on active returns, with confidence intervals and deflated Sharpe
       - [ ] Nightly workflow re-runs it on a fixed dataset and fails on unexpected metric drift

@@ -63,7 +63,8 @@ SIGNALS    Quant signals      Announcements analyst     Fundamentals analyst
            (deterministic)    (LLM)                      (LLM, weekly)
               \____________________|_________________________/
                                    v
-DECISION   Portfolio Manager (LLM, writes OrderProposals) -> Risk Reviewer (LLM, can veto, never approve)
+DECISION   Alpha model + Portfolio Constructor (deterministic, candidate OrderProposals)
+             -> Portfolio Manager (LLM, keeps, reduces or drops buys) -> Risk Reviewer (LLM, can veto, never approve)
                                                                   | proposals not vetoed
 CONTROL    Risk engine (deterministic hard limits from limits.yaml; the only path to the broker)
                  | approved orders
@@ -76,16 +77,19 @@ In approval mode, approved orders wait in the dashboard queue before execution.
 
 ## 5. Runtime agent design
 
-Four LLM agents do judgement work and four deterministic services do everything that touches money or data integrity. No agent holds broker credentials, and the only write tool any agent has is `propose_order`.
+Six LLM agents do judgement work and five deterministic services do everything that touches money, sizing or data integrity. No agent holds broker credentials. The Portfolio Manager's only write action is a keep, reduce or drop decision on a candidate buy (ADR 0005).
 
 | Component | Type | Role | Tools | Output |
 | --- | --- | --- | --- | --- |
 | Announcements and News Analyst | LLM agent | Classifies each announcement and news item per ticker | `get_announcements`, `get_news`, `get_ticker_profile` | `EventSignal`: sentiment (-1 to 1), materiality, category |
 | Fundamentals Analyst | LLM agent (weekly) | Summarises results, guidance changes, capital raises | `get_filings`, `get_fundamentals` | `FundamentalSignal` with a short thesis |
-| Portfolio Manager | LLM agent | Combines signals and portfolio state into proposals | `get_signals`, `get_positions`, `get_prices`, `propose_order` | `OrderProposal` list, each citing signal ids |
+| Portfolio Manager | LLM agent | Reviews candidate buys from the constructor; can keep, reduce or drop, never add or upsize | `get_candidates`, `get_signals`, `get_positions`, `get_prices`, `decide_candidate` | `PMDecision` per candidate, each citing signal ids |
 | Risk Reviewer | LLM agent (advisory) | Critiques proposals for thin rationale, concentration, event risk | `get_proposals`, `get_signals`, `get_positions` | Review notes; can veto, never approve |
 | Post-Trade Analyst | LLM agent | Daily and weekly report, P&L attribution, anomalies | `get_fills`, `get_pnl`, `get_traces` | Journal entry; GitHub issue on anomaly |
-| Quant Signal Service | Deterministic | Momentum, mean reversion, volatility regime | Data layer | `QuantSignal` per ticker |
+| Research Analyst | LLM agent (weekly) | Learns from outcomes of all candidates; proposes and tests new patterns and prompt lessons; never changes live behaviour (ADR 0006) | `get_learning_report`, `get_outcomes`, `get_trials`, `evaluate_hypothesis` | `Hypothesis` and `Lesson` proposals; GitHub issues for human promotion |
+| Quant Signal Service | Deterministic | Raw and residual momentum, low volatility, volatility forecast, short-term reversal (research) | Data layer | `QuantSignal` per ticker |
+| Alpha Model | Deterministic | Standardises signals, maps LLM outputs to features, combines them with IC-weighted shrunk weights | Signals, settings | `AlphaScore` per ticker |
+| Portfolio Constructor | Deterministic | Inverse-volatility weights, volatility target, caps below risk limits, no-trade band | Alpha scores, portfolio, market context | `TargetPortfolio` and candidate `OrderProposal` list |
 | Risk Engine | Deterministic | Hard limits; the only path to execution | Config, portfolio state | Approve or reject with reason |
 | Execution Service | Deterministic | Places, tracks and reconciles orders | Broker adapter | Orders, fills, reconciliation report |
 
@@ -95,7 +99,7 @@ Daily loop:
 
 1. **18:00** Ingest prices, announcements and news; run data-quality checks. A failed check stops the run.
 2. Compute quant signals and run the analyst agents in parallel.
-3. The Portfolio Manager produces proposals.
+3. The alpha model scores tickers and the Portfolio Constructor produces candidate proposals; the Portfolio Manager keeps, reduces or drops each candidate buy.
 4. The Risk Reviewer critiques them and may veto individual proposals.
 5. The Risk Engine applies hard limits to the remainder.
 6. In approval mode, approved orders wait in the dashboard queue; otherwise they are queued as day limit orders for the next open.
@@ -124,7 +128,7 @@ Guardrails: `CODEOWNERS` on risk, execution, limits and workflows; branch protec
 | Max open positions | 15 | Risk engine |
 | Max new orders per day | 10 | Risk engine |
 | Daily loss halt | -2% of equity: no new orders that day | Risk engine |
-| Drawdown halt | -10% from peak: trading stops until a human resets it | Risk engine and dashboard |
+| Drawdown protection | Paper: none, shadow events only. Live (when enabled): de-risk at -10%, halt buys at -20% absolute or -10% against the benchmark, human reset | Risk engine, constructor and dashboard |
 | Price sanity | Limit price within 3% of last close | Risk engine |
 | Liquidity | Order no larger than 1% of 20-day average volume | Risk engine |
 | No leverage | Buys only with settled cash; long-only | Risk engine and broker settings |
@@ -138,8 +142,10 @@ LLM-specific safeguards: schema validation on every agent output (invalid output
 
 LLM-derived signals are only scored on data after the model's knowledge cutoff, or in forward paper trading. Earlier backtests are contaminated.
 
-- **Agent level:** about 300 labelled ASX announcements score the analysts. Portfolio Manager evals check schema validity, pre-risk limit breaches and rationale faithfulness.
-- **Strategy level:** point-in-time backtests with costs and walk-forward splits; ablation of baseline, baseline plus news, baseline plus fundamentals, full agent.
+- **Agent level:** about 300 labelled ASX announcements score the analysts for label agreement (macro-F1). Predictive value is measured separately with information coefficients and an event study of returns after announcements. Portfolio Manager evals check schema validity, rationale faithfulness and whether its decisions improve on the constructor's candidates.
+- **Signal level:** rank information coefficient at 1, 5 and 21 days, with Newey-West t-statistics; a signal joins the alpha model only after passing a gate.
+- **Strategy level:** point-in-time backtests including delisted stocks, with costs and walk-forward splits; ablation of naive baseline, price-only alpha, plus each LLM feature, full alpha, full agent. Variants are compared on their active return against each other, with confidence intervals, a trial registry and the deflated Sharpe ratio.
+- **Statistical power:** 3 months of forward trading can only detect an annualised Sharpe of about 3.9, so forward results are judged mainly on IC, event-study and operational metrics.
 - **System level:** reliability, reconciliation, latency and cost per run.
 
 | Metric | Target |
@@ -151,7 +157,7 @@ LLM-derived signals are only scored on data after the model's knowledge cutoff, 
 | Announcement classification macro-F1 | 0.75 or higher |
 | Proposals rejected by the risk engine | Under 10% |
 | Rationale faithfulness | 95% or higher |
-| Sharpe, max drawdown, turnover, hit rate | Reported vs baseline and ASX 200 Accumulation Index, after costs |
+| Alpha, information ratio, Sharpe, max drawdown, turnover, hit rate with win/loss ratio | Reported vs baseline and ASX 200 Accumulation Index, after costs, with 95% confidence intervals |
 | LLM cost per daily run | Under A$3 |
 
 Reproducibility: temperature 0, pinned model versions, LLM outputs cached by input hash, every run's `RunState` checkpoint kept.
@@ -161,12 +167,12 @@ Reproducibility: temperature 0, pinned model versions, LLM outputs cached by inp
 | Milestone | Weeks | Scope | Exit gate |
 | --- | --- | --- | --- |
 | M0 Foundations | 1 to 2 | Repo, `CLAUDE.md`, specs, CI, `CODEOWNERS`, Claude GitHub Action, accounts, data vendor | CI green; specs approved; first agent-authored PR merged |
-| M1 Data layer | 3 to 4 | Ingestion, DuckDB storage, point-in-time universe, corporate actions | 5 years of daily history loaded; data-quality tests pass |
-| M2 Quant baseline | 5 to 6 | Signal service, backtester, cost model, walk-forward reports | Reproducible baseline backtest report after costs |
+| M1 Data layer | 3 to 4 | Ingestion, DuckDB storage, point-in-time universe and sectors, corporate actions, delistings | At least 10 years (target 15) of daily history loaded; data-quality tests pass |
+| M2 Quant baseline | 5 to 6 | Signal service, alpha model, portfolio constructor, backtester, cost model, IC and walk-forward reports | Reproducible baseline backtest report after costs, with IC report and trial registry |
 | M3 Risk and execution | 7 to 8 | Risk engine, simulator, IBKR paper adapter, reconciliation, kill switch | Property tests pass; baseline trades end to end on IBKR paper for 5 days |
 | M4 Signal agents | 9 to 11 | Analysts, golden set, eval runner | Agent-level targets met |
 | M5 Decision layer | 12 to 14 | Portfolio Manager, Risk Reviewer, LangGraph, approval queue, Post-Trade Analyst | 2 weeks of approval-mode paper trading with no bypass |
-| M6 Autonomous run | 15 to 27 | Approval off, ops agent live, weekly ablation reports | 3 months of forward results and a final write-up |
+| M6 Autonomous run | 15 to 27 | Approval off, ops agent and learning loop live, weekly ablation reports | 3 months of forward results and a final write-up |
 | M7 Live pilot (optional) | After M6 | Small capped live allocation | Separate human decision |
 
 ## 10. Infrastructure and costs
@@ -190,7 +196,8 @@ Roughly A$70 to A$230 a month, to be confirmed in M0.
 | IB Gateway disconnects | Missed runs, stuck orders | Health checks, reconnect, alerts, idempotent orders |
 | Corporate actions and bad data | Wrong signals and P&L | Adjusted prices, data-quality gate |
 | LLM cost overrun | Budget blowout | Spend cap, caching, model tiering |
-| Overfitting | Fails forward | Walk-forward, untouched holdout |
+| Overfitting | Fails forward | Walk-forward, untouched holdout, shrunk alpha weights, trial registry and deflated Sharpe |
+| Underpowered evaluation | Cannot tell whether agents add value | Judge signals by IC and event studies; compare variants on active returns with confidence intervals; longer price history |
 | Scope creep | Never reaches M6 | Out-of-scope list; changes via spec update |
 | Regulatory exposure | Licensing obligations | Personal account only; selling signals or managing others' money may need an AFSL |
 
