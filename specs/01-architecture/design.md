@@ -187,6 +187,8 @@ ingest -> quality_gate -> [quant_signals, announcements_analyst, fundamentals_an
 - Tables: `prices_raw`, `prices_adj`, `corporate_actions`, `index_membership`, `announcements`, `news`, `signals`, `proposals`, `reviews`, `verdicts`, `orders`, `fills`, `snapshots`, `runs`, `llm_calls`.
 - **[A1]** Additional tables: `dividends` (with franking percentage), `delistings`, `sectors` (point-in-time), `features`, `alpha_models` (weights and version), `alpha_scores`, `target_portfolios`, `pm_decisions`, `research_trials`, `holdout_log`.
 - **[A2]** Additional tables: `outcome_labels`, `hypotheses`, `hypothesis_results`, `lessons`, `learning_reports`, `drawdown_state`.
+- Schema is managed by versioned migrations in `src/trader/data/migrations/` (connection and `migrate()` in `trader.data.store`). The migrations are the source of truth for columns, types and keys. Migration 0001 creates the market data and run/audit tables. The A1 and A2 tables are added by later migrations, together with the issues that define their contracts.
+- Conventions: prices, cash and P&L are `DECIMAL(18,6)`; timestamps are `TIMESTAMPTZ` in UTC; market data rows carry `available_at` (prices) or `published_at` (events) for point-in-time filtering.
 
 ## 9. Deployment
 

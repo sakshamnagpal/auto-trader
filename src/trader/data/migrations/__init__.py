@@ -1,0 +1,13 @@
+"""Ordered schema migrations for the DuckDB store.
+
+To change the schema, add a new module `mNNNN_<name>.py` exposing `MIGRATION`, and
+append it to MIGRATIONS. Versions must be contiguous from 1. Never edit an applied
+migration; its checksum is recorded and edits are rejected.
+"""
+
+from trader.data.migrations import m0001_initial
+from trader.data.migrations._base import Migration
+
+MIGRATIONS: tuple[Migration, ...] = (m0001_initial.MIGRATION,)
+
+__all__ = ["MIGRATIONS", "Migration"]
