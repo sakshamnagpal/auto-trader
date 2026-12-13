@@ -1,35 +1,78 @@
 """Typed settings: the single source of truth for runtime parameters.
 
 Secrets and environment-specific values come from environment variables (or .env).
+Every variable in .env.example has a field here; tests enforce that.
 Risk limits come from config/limits.yaml, which is human-owned.
-Issue M0-5 extends this module to cover every variable in .env.example.
 """
 
 from __future__ import annotations
 
+from datetime import date
 from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SecretStr,
+    StrictBool,
+    StrictInt,
+    ValidationError,
+    model_validator,
+)
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 CONFIG_DIR = Path(__file__).resolve().parent
+DEFAULT_LIMITS_PATH = CONFIG_DIR / "limits.yaml"
+
+ModelId = Annotated[str, Field(min_length=1)]
+# Same rule as trader.schemas.core.Ticker; config does not import trader.
+Ticker = Annotated[str, Field(min_length=1, max_length=12, pattern=r"^[A-Z0-9.]+$")]
+Fraction = Annotated[Decimal, Field(gt=0, le=1)]
+PositiveInt = Annotated[StrictInt, Field(gt=0)]
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    """Runtime settings. Field names map to upper-case environment variables."""
 
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        extra="ignore",
+        env_ignore_empty=True,
+        protected_namespaces=(),
+    )
+
+    # Mode and safety
     trading_mode: Literal["paper", "live"] = "paper"
     live_trading_confirmed: bool = False
     kill_switch: bool = False
 
+    # LLM
     anthropic_api_key: SecretStr | None = None
-    llm_daily_budget_aud: Decimal = Decimal("3.0")
+    llm_daily_budget_aud: Decimal = Field(default=Decimal("3.0"), gt=0)
+    model_analyst: ModelId | None = None
+    model_portfolio_manager: ModelId | None = None
+    model_risk_reviewer: ModelId | None = None
+    model_knowledge_cutoff: date | None = None
 
+    # Broker (IBKR paper via IB Gateway)
+    ibkr_host: str = Field(default="127.0.0.1", min_length=1)
+    ibkr_port: int = Field(default=4002, ge=1, le=65535)
+    ibkr_client_id: int = Field(default=1, ge=0)
+
+    # Data sources
+    price_source_api_key: SecretStr | None = None
+    announcements_source_api_key: SecretStr | None = None
+
+    # Storage
     duckdb_path: Path = Path("data/trader.duckdb")
+
+    # Ops
+    github_token: SecretStr | None = None
 
     @model_validator(mode="after")
     def _live_needs_confirmation(self) -> Settings:
@@ -39,27 +82,55 @@ class Settings(BaseSettings):
 
 
 class RiskLimits(BaseModel):
-    """Validated contents of config/limits.yaml. Unknown keys are rejected."""
+    """Validated contents of config/limits.yaml.
+
+    Every key is required and unknown keys are rejected, so a typo or a missing
+    limit fails loudly instead of silently falling back to a default.
+    """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    max_position_pct: Decimal = Field(gt=0, le=1)
-    max_sector_pct: Decimal = Field(gt=0, le=1)
-    max_open_positions: int = Field(gt=0)
-    max_orders_per_day: int = Field(gt=0)
-    daily_loss_halt_pct: Decimal = Field(gt=0, le=1)
-    drawdown_halt_pct: Decimal = Field(gt=0, le=1)
-    max_price_deviation_pct: Decimal = Field(gt=0, le=1)
-    max_adv_participation_pct: Decimal = Field(gt=0, le=1)
-    long_only: bool = True
-    restricted_tickers: tuple[str, ...] = ()
+    max_position_pct: Fraction
+    max_sector_pct: Fraction
+    max_open_positions: PositiveInt
+    max_orders_per_day: PositiveInt
+    daily_loss_halt_pct: Fraction
+    drawdown_halt_pct: Fraction
+    max_price_deviation_pct: Fraction
+    max_adv_participation_pct: Fraction
+    long_only: StrictBool
+    restricted_tickers: tuple[Ticker, ...]
+
+
+class RiskLimitsError(ValueError):
+    """config/limits.yaml is missing, unreadable or invalid."""
 
 
 @lru_cache
 def get_settings() -> Settings:
+    """Return the process-wide settings, validated on first call and cached."""
     return Settings()
 
 
-def load_risk_limits(path: Path = CONFIG_DIR / "limits.yaml") -> RiskLimits:
-    raw = yaml.safe_load(path.read_text())
-    return RiskLimits.model_validate(raw)
+def load_risk_limits(path: Path = DEFAULT_LIMITS_PATH) -> RiskLimits:
+    """Load and validate the risk limits file. Raises RiskLimitsError on any problem."""
+    try:
+        text = path.read_text()
+    except FileNotFoundError as exc:
+        raise RiskLimitsError(f"Risk limits file not found: {path}") from exc
+
+    try:
+        raw = yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        raise RiskLimitsError(f"Risk limits file {path} is not valid YAML: {exc}") from exc
+
+    if not isinstance(raw, dict):
+        raise RiskLimitsError(
+            f"Risk limits file {path} must be a mapping of limit names to values, "
+            f"got {type(raw).__name__}"
+        )
+
+    try:
+        return RiskLimits.model_validate(raw)
+    except ValidationError as exc:
+        raise RiskLimitsError(f"Invalid risk limits in {path}:\n{exc}") from exc
