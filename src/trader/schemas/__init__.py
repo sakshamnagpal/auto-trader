@@ -2,12 +2,14 @@
 
 from trader.schemas.core import (
     Announcement,
+    CostBreakdown,
     Delisting,
     Dividend,
     EventSignal,
     Fill,
     FundamentalSignal,
     HoldoutOpening,
+    MarketContext,
     Materiality,
     NewsItem,
     Order,
@@ -26,18 +28,21 @@ from trader.schemas.core import (
     RunState,
     SectorClassification,
     Side,
+    TickerMarket,
     TraceEvent,
     Universe,
 )
 
 __all__ = [
     "Announcement",
+    "CostBreakdown",
     "Delisting",
     "Dividend",
     "EventSignal",
     "Fill",
     "FundamentalSignal",
     "HoldoutOpening",
+    "MarketContext",
     "Materiality",
     "NewsItem",
     "Order",
@@ -56,6 +61,7 @@ __all__ = [
     "RunState",
     "SectorClassification",
     "Side",
+    "TickerMarket",
     "TraceEvent",
     "Universe",
 ]

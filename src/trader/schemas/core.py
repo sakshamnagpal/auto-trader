@@ -242,6 +242,40 @@ class OrderProposal(Contract):
     signal_ids: tuple[str, ...] = Field(min_length=1)
 
 
+class TickerMarket(Contract):
+    """Per-ticker market data in a `MarketContext`. `adv_20d` is in shares."""
+
+    last_close: Decimal = Field(gt=0)
+    adv_20d: Decimal = Field(ge=0)
+    sector: str | None = None
+
+
+class MarketContext(Contract):
+    """Market data at `as_of` for sizing, costs and risk checks (design section 3)."""
+
+    as_of: AwareDatetime
+    tickers: dict[Ticker, TickerMarket]
+
+    def get(self, ticker: str) -> TickerMarket:
+        try:
+            return self.tickers[ticker]
+        except KeyError:
+            raise KeyError(f"no market context for {ticker}") from None
+
+
+class CostBreakdown(Contract):
+    """Estimated trading cost of one order in A$ (design section 5, issue #13)."""
+
+    notional: Decimal
+    brokerage: Decimal
+    spread: Decimal
+    impact: Decimal
+    total: Decimal
+    half_spread_bps: Decimal
+    impact_bps: Decimal
+    participation: Decimal
+
+
 class Review(Contract):
     """Output of the Risk Reviewer. It can veto; it cannot approve or modify."""
 

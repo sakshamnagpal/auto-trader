@@ -180,6 +180,7 @@ Rationale and alternatives: ADR 0009.
   - Sell: the mirror image, using `Hi`.
   - Requiring the price to trade through by one step, not just touch `L`, is a deliberately conservative assumption about queue position.
   - Slippage and fees come from the cost model. The backtester uses the same function.
+- Cost model (`trader.costs`, issue #13): `estimate_cost(order, market_context, *, price=None) -> Decimal` (A$, cents) and `cost_breakdown(...)`. Brokerage `max(COST_BROKERAGE_MIN_AUD, COST_BROKERAGE_PCT x notional) x (1 + COST_GST_RATE)` (IBKR fixed ASX pricing: 0.08%, A$6.00 minimum, ex GST); half-spread by daily traded value `adv_20d x last_close` (>= A$50m: 3 bps, >= A$5m: 8 bps, else 20 bps), charged on every fill; impact `COST_IMPACT_COEF_BPS x sqrt(quantity / adv_20d)` bps (100: 10 bps at 1% of ADV). Notional uses the fill price when given, else the limit price. No stamp duty; buys and sells cost the same. `MarketContext.adv_20d` is in shares.
 - `client_order_id = f"{run_id}-{proposal_id}"`; re-placing the same id is a no-op.
 - Execution refuses any order without an approved `RiskVerdict` whose `proposal_id` matches.
 

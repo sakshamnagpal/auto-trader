@@ -108,6 +108,17 @@ class Settings(BaseSettings):
     signal_min_coverage: float = Field(default=0.9, gt=0, le=1)
     market_proxy_ticker: str = Field(default="STW", pattern=r"^[A-Z0-9.]+$")
 
+    # Transaction cost model (issue #13). Brokerage: IBKR fixed ASX pricing, ex GST.
+    cost_brokerage_pct: Decimal = Field(default=Decimal("0.0008"), ge=0)
+    cost_brokerage_min_aud: Decimal = Field(default=Decimal("6.00"), ge=0)
+    cost_gst_rate: Decimal = Field(default=Decimal("0.10"), ge=0)
+    cost_spread_tier1_min_adv_aud: Decimal = Field(default=Decimal("50000000"), gt=0)
+    cost_spread_tier1_bps: Decimal = Field(default=Decimal("3"), ge=0)
+    cost_spread_tier2_min_adv_aud: Decimal = Field(default=Decimal("5000000"), gt=0)
+    cost_spread_tier2_bps: Decimal = Field(default=Decimal("8"), ge=0)
+    cost_spread_tier3_bps: Decimal = Field(default=Decimal("20"), ge=0)
+    cost_impact_coef_bps: Decimal = Field(default=Decimal("100"), ge=0)
+
     # Research discipline (FR-EVAL-8, 9, 12; design 12.3, 12.4, 12.6)
     research_holdout_start: date = date(2025, 12, 1)
     research_holdout_months: int = Field(default=12, ge=12)
