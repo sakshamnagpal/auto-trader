@@ -113,13 +113,15 @@ class Delisting(Contract):
 
 class SectorClassification(Contract):
     """The sector that applied to a ticker on a date. `sector` is the GICS sector;
-    `industry_group` the GICS industry group it came from, where known."""
+    `industry_group` the GICS industry group it came from, where known.
+    `backfilled` marks a classification filled from a later snapshot (ADR 0008)."""
 
     ticker: Ticker
     sector: str
     industry_group: str | None = None
     effective_from: CalendarDate
     source: str
+    backfilled: bool = False
 
 
 class QualityCheck(Contract):
@@ -156,11 +158,15 @@ class Materiality(StrEnum):
 
 
 class QuantSignal(Contract):
+    """A deterministic signal value. `source_ids` identify the data version and the
+    `as_of` used (FR-SIG-4)."""
+
     signal_id: str
     ticker: Ticker
     as_of: AwareDatetime
     name: str
     value: float
+    source_ids: tuple[str, ...] = Field(min_length=1)
 
 
 class EventSignal(Contract):
