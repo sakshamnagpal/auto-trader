@@ -34,7 +34,7 @@ Amendment A2 (proposed 2026-12-13) records the owner's decisions, specifies draw
 | Feedback | `trader.agents.post_trade` | Journal, anomaly issues | Yes |
 | Learning | `trader.learning` **[A2]** | Outcome labels, attribution, IC drift, hypothesis compiler and evaluator | No |
 | Learning | `trader.agents.research` **[A2]** | Research Analyst: proposes hypotheses and lessons | Yes |
-| Research | `backtest/`, `evals/` **[A1]** | Backtester, IC and event-study reports, trial registry | No |
+| Research | `trader.research` **[A1]**; `backtest/`, `evals/` | Trial registry, holdout, research statistics (`trader.research`); backtester, IC and event-study reports | No |
 | Cross-cutting | `trader.schemas`, `trader.observability`, `config` | Contracts, logs and traces, settings | No |
 
 ### Allowed dependencies
@@ -380,6 +380,8 @@ SR0 = sqrt(Var[SR_trials]) * ((1 - gamma) * Phi_inv(1 - 1/N) + gamma * Phi_inv(1
 ### 12.6 Holdout (FR-EVAL-12)
 
 The final 12 months are excluded from research accessors by default. Opening the holdout needs an explicit flag, writes a row to `holdout_log`, and is expected to happen once per pre-registered configuration.
+
+Implementation (`trader.research`): the holdout is fixed, starting at `RESEARCH_HOLDOUT_START` (default 2025-12-01) for `RESEARCH_HOLDOUT_MONTHS` (at least 12), so it never rolls forward into research data. Research code reads data through `ResearchData`, which raises `HoldoutError` for any `as_of` or `end` inside the holdout. `ResearchData.open_holdout(conn, config, reason)` is the explicit flag: it writes `holdout_log` and returns a session that may read the holdout. `record_trial` refuses a data window that reaches the holdout unless it carries that opening's `holdout_log_id`. Trials are grouped by `family`; `family_deflated_sharpe` counts every logged trial in the family (log the trial first). Bootstrap intervals use `BOOTSTRAP_SAMPLES`, `BOOTSTRAP_MEAN_BLOCK` and `CONFIDENCE_LEVEL`.
 
 ### 12.7 Ablation variants (FR-EVAL-3)
 

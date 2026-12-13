@@ -38,6 +38,8 @@ RUN_TABLES = {
     "verdicts": ("verdict_id",),
     "orders": ("client_order_id",),
     "snapshots": ("as_of",),
+    "research_trials": ("trial_id",),
+    "holdout_log": ("log_id",),
 }
 TABLES_WITH_PK = DATA_TABLES | RUN_TABLES
 TABLES_WITHOUT_PK = {"fills"}

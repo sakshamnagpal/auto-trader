@@ -5,13 +5,19 @@ append it to MIGRATIONS. Versions must be contiguous from 1. Never edit an appli
 migration; its checksum is recorded and edits are rejected.
 """
 
-from trader.data.migrations import m0001_initial, m0002_reference_data, m0003_news_summary
+from trader.data.migrations import (
+    m0001_initial,
+    m0002_reference_data,
+    m0003_news_summary,
+    m0004_research,
+)
 from trader.data.migrations._base import Migration
 
 MIGRATIONS: tuple[Migration, ...] = (
     m0001_initial.MIGRATION,
     m0002_reference_data.MIGRATION,
     m0003_news_summary.MIGRATION,
+    m0004_research.MIGRATION,
 )
 
 __all__ = ["MIGRATIONS", "Migration"]
