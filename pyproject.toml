@@ -5,6 +5,7 @@ description = "Agentic paper-trading system: LLM agents propose, a deterministic
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "duckdb>=2.0.1",
     "pydantic>=2.7",
     "pydantic-settings>=2.3",
     "pyyaml>=6.0",
