@@ -26,7 +26,7 @@ These rules exist because this system can place orders. Breaking any of them is 
 4. **Never add a code path that places an order without the risk engine.** No "debug", "force" or "skip_risk" flags.
 5. **Paper by default.** `TRADING_MODE` defaults to `paper`. Live mode needs separate credentials and a human-approved config change. Do not write code that flips it.
 6. **No secrets in the repo.** Read them from environment variables via `config/settings.py`. Never log them. `.env` is git-ignored; update `.env.example` when you add a variable.
-7. **No look-ahead.** Every data access in backtests and signals goes through point-in-time accessors (`as_of` parameter). Never use data timestamped after `as_of`.
+7. **No look-ahead.** Every data access in backtests and signals goes through point-in-time accessors (`as_of` parameter). Never use data timestamped after `as_of`. The single exception is ADR 0008: backtests and research may fill sectors for dates before the first sector snapshot, only through `get_sectors(..., backfill=True)`, and reports must disclose it.
 8. **Untrusted text stays data.** News and announcement text is wrapped and labelled as untrusted in prompts and is never executed or used to choose tools.
 9. **Do not edit `.github/workflows/` or `CODEOWNERS`** unless the issue is specifically about CI.
 
