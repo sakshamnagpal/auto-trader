@@ -350,3 +350,20 @@ issues:
       - [ ] Benchmark against ASX 200 accumulation index proxy and buy-and-hold
       - [ ] Price-only alpha compared with the naive baseline on active returns, with confidence intervals and deflated Sharpe
       - [ ] Nightly workflow re-runs it on a fixed dataset and fails on unexpected metric drift
+
+  - key: M3-9
+    title: "Drawdown event recording and staged re-entry"
+    milestone: "M3 Risk and execution"
+    labels: ["human-review", "type:feature", "area:risk"]
+    depends_on: ["M2-10"]
+    body: |
+      Implement FR-RISK-9, FR-RISK-10 and FR-RISK-11 as in design section 4.2 and ADR 0009. Build after the M3 risk engine and drawdown-state work (not yet in this backlog), and the portfolio constructor (M2-10).
+
+      **Acceptance criteria**
+      - [ ] `RiskEvent` contract and `risk_events` table (migration); every de-risk, halt, readiness change, reset and stage change is recorded, with `shadow = true` in paper mode
+      - [ ] Daily readiness job: market proxy above its moving average, realised volatility below the ceiling, relative halt not active, minimum halt duration, all held for the confirmation period; alert raised on readiness
+      - [ ] No code path resets a halt automatically; a reset while not ready or with the relative halt active requires a reason and is recorded as `reset_override`
+      - [ ] Constructor applies the re-entry stage to its volatility target (smaller of stage and de-risk scale); steps up only at a scheduled rebalance where conditions still hold
+      - [ ] Paper mode records the would-be stage path, with a simulated reset on the first ready day
+      - [ ] Re-entry values in `config/limits.yaml` are named in this issue's PR (CLAUDE.md rule 3); property tests that readiness never resets a halt and that stages never exceed 1.0
+

@@ -1,12 +1,14 @@
 # Product requirements
 
-Status: **Draft, awaiting approval.** Requirement ids are stable; reference them in issues and PRs (for example `FR-RISK-3`).
+Status: **APPROVED** Requirement ids are stable; reference them in issues and PRs (for example `FR-RISK-3`).
 
 Format: EARS-style ("WHEN <trigger>, THE SYSTEM SHALL <response>").
 
 Amendment A1 (quant methods, proposed 2026-12-12) changes or adds the requirements marked **[A1]**. See section 5 for the change log and `docs/adr/0005-deterministic-alpha-and-construction.md` for the rationale.
 
 Amendment A2 (owner decisions, drawdown protection and learning loop, proposed 2026-12-13) changes or adds the requirements marked **[A2]**. Rationale for the learning loop: `docs/adr/0006-learning-loop.md`.
+
+Amendment A3 (owner decision, drawdown event recording and staged re-entry, 2026-12-13) adds the requirements marked **[A3]**. Rationale: `docs/adr/0009-drawdown-events-and-staged-reentry.md`.
 
 ## 1. Users
 
@@ -71,6 +73,9 @@ Amendment A2 (owner decisions, drawdown protection and learning loop, proposed 2
 - **FR-RISK-6** The Risk Engine SHALL be deterministic: identical inputs give identical verdicts.
 - **FR-RISK-7** **[A2]** WHERE trading mode is paper, THE Risk Engine SHALL NOT halt on drawdown. It SHALL record a shadow event for each day the live drawdown rules would have halted or de-risked, so their behaviour can be judged before going live.
 - **FR-RISK-8** **[A2]** Settings validation SHALL refuse `TRADING_MODE=live` unless `config/limits.yaml` contains an explicit live drawdown setting: either enabled with all thresholds, or explicitly disabled.
+- **FR-RISK-9** **[A3]** THE SYSTEM SHALL record every drawdown event in paper (as shadow events) and live mode: de-risk start and end, absolute or relative halt, re-entry readiness gained or lost, human reset, and re-entry stage change. Each record SHALL include the time, trading mode, absolute and relative drawdown, the thresholds in force and, for a reset, who reset it, their reason and whether the re-entry conditions were met. Events SHALL be shown on the dashboard and raise an alert.
+- **FR-RISK-10** **[A3]** WHILE an absolute drawdown halt is active, THE SYSTEM SHALL evaluate the re-entry conditions every trading day and record the result. The conditions are: the market proxy closes above its moving average; the market proxy's realised volatility is below a ceiling; the relative halt is not active; and the halt has lasted a minimum time. WHEN all conditions hold for the confirmation period, THE SYSTEM SHALL alert the operator with a re-entry recommendation and its evidence. THE SYSTEM SHALL NOT reset a halt automatically. A human reset while the conditions do not hold SHALL require a written reason and SHALL be recorded as an override.
+- **FR-RISK-11** **[A3]** WHEN a human resets a drawdown halt, THE Portfolio Constructor SHALL re-enter in stages, scaling its volatility target through the configured stages (default 0.5, 0.75, 1.0) at successive scheduled rebalances, and SHALL step up only at a rebalance where the re-entry conditions still hold. Buys during re-entry SHALL come only from the normal alpha model, constructor and risk engine. In paper mode the stage path SHALL be recorded as shadow events, as if the operator had reset on the first ready day.
 
 ### Execution (FR-EXE)
 
@@ -166,3 +171,15 @@ Owner decisions on the A1 open questions: the Portfolio Manager cannot upsize; i
 | FR-LRN-1 to 10 | New: learning loop with counterfactual outcomes, structured hypotheses, statistical gate and human promotion |
 
 `config/limits.yaml` is not changed by this amendment. The new drawdown keys (design section 4) will be set by the M3 risk engine issue, which must name the values.
+
+### A3: drawdown event recording and staged re-entry (2026-12-13)
+
+The owner asked that every halt be recorded, and that after a market-driven fall the system get back in when the market turns. A "buy at the bottom" signal was rejected: bottoms cannot be identified in real time, a halt may be caused by a malfunction, and a separate buy path would bypass the risk engine. Details and alternatives: ADR 0009.
+
+| Id | Change |
+| --- | --- |
+| FR-RISK-9 | New: every de-risk, halt, readiness change, reset and re-entry stage is recorded, in paper (shadow) and live |
+| FR-RISK-10 | New: daily re-entry readiness check while halted (trend, volatility, relative halt clear, minimum duration); operator alerted; no automatic reset; overrides need a reason |
+| FR-RISK-11 | New: staged re-entry through the normal constructor after a human reset (0.5, 0.75, 1.0 of the volatility target) |
+
+FR-RISK-4 is unchanged: only a human resets a halt. `config/limits.yaml` is not changed; the M3 risk engine issue must name the re-entry values.
