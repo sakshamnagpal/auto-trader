@@ -10,7 +10,11 @@ dependencies = [
     "pydantic-settings>=2.3",
     "pyyaml>=6.0",
     "structlog>=24.1",
+    "yfinance>=1.8.0",
 ]
+
+[project.scripts]
+trader-backfill = "trader.data.backfill:main"
 
 [project.optional-dependencies]
 dev = [
@@ -41,6 +45,10 @@ python_version = "3.12"
 strict = true
 plugins = ["pydantic.mypy"]
 mypy_path = "src"
+
+[[tool.mypy.overrides]]
+module = ["yfinance", "yfinance.*", "pandas", "pandas.*"]
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
