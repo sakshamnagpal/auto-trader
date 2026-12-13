@@ -7,7 +7,7 @@ Change this file first, then the nodes that use it (ADR 0002).
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from enum import StrEnum
 from typing import Annotated, Literal
@@ -23,12 +23,56 @@ def _require_tz(value: datetime) -> datetime:
 
 AwareDatetime = Annotated[datetime, AfterValidator(_require_tz)]
 Ticker = Annotated[str, Field(min_length=1, max_length=12, pattern=r"^[A-Z0-9.]+$")]
+# Alias so a field can be named `date` without shadowing the type.
+CalendarDate = date
 
 
 class Contract(BaseModel):
     """Base for all contracts: immutable, strict about unknown fields."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+# ---------------------------------------------------------------- market data
+
+
+class PriceBar(Contract):
+    """One daily bar, raw or adjusted. `available_at` is when the bar became known."""
+
+    ticker: Ticker
+    date: CalendarDate
+    open: Decimal = Field(gt=0)
+    high: Decimal = Field(gt=0)
+    low: Decimal = Field(gt=0)
+    close: Decimal = Field(gt=0)
+    volume: int = Field(ge=0)
+    available_at: AwareDatetime
+
+
+class Announcement(Contract):
+    """A company announcement. `body_text` is untrusted text (CLAUDE.md rule 8)."""
+
+    source_id: str = Field(min_length=1)
+    ticker: Ticker
+    published_at: AwareDatetime
+    title: str
+    url: str | None = None
+    document_type: str | None = None
+    market_sensitive: bool
+    body_text: str | None = None
+
+
+class Universe(Contract):
+    """The tradable universe in force at `as_of`, ranked by median traded value.
+
+    `effective_from` is the rebalance date the membership was formed for.
+    `method` is 'proxy' for the liquidity proxy (ADR 0004).
+    """
+
+    as_of: AwareDatetime
+    effective_from: date
+    method: Literal["proxy", "official"]
+    tickers: tuple[Ticker, ...]
 
 
 # ---------------------------------------------------------------- signals

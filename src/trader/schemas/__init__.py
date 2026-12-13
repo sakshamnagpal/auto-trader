@@ -1,6 +1,7 @@
 """Shared contracts. See specs/01-architecture/design.md section 3."""
 
 from trader.schemas.core import (
+    Announcement,
     EventSignal,
     Fill,
     FundamentalSignal,
@@ -10,6 +11,7 @@ from trader.schemas.core import (
     OrderStatus,
     PortfolioSnapshot,
     Position,
+    PriceBar,
     QuantSignal,
     Review,
     RiskReasonCode,
@@ -17,9 +19,11 @@ from trader.schemas.core import (
     RunState,
     Side,
     TraceEvent,
+    Universe,
 )
 
 __all__ = [
+    "Announcement",
     "EventSignal",
     "Fill",
     "FundamentalSignal",
@@ -29,6 +33,7 @@ __all__ = [
     "OrderStatus",
     "PortfolioSnapshot",
     "Position",
+    "PriceBar",
     "QuantSignal",
     "Review",
     "RiskReasonCode",
@@ -36,4 +41,5 @@ __all__ = [
     "RunState",
     "Side",
     "TraceEvent",
+    "Universe",
 ]
