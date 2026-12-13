@@ -79,7 +79,7 @@ def add_delisting(
     conn: duckdb.DuckDBPyConnection, ticker: str, delisted_on: date, published_at: datetime
 ) -> None:
     conn.execute(
-        "INSERT INTO delistings VALUES (?, ?, NULL, NULL, 'test', ?, ?)",
+        "INSERT INTO delistings VALUES (?, ?, NULL, NULL, 'test', ?, ?, NULL)",
         [ticker, delisted_on, published_at, INGESTED],
     )
 

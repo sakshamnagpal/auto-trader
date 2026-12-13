@@ -2,6 +2,8 @@
 
 from trader.schemas.core import (
     Announcement,
+    Delisting,
+    Dividend,
     EventSignal,
     Fill,
     FundamentalSignal,
@@ -19,6 +21,7 @@ from trader.schemas.core import (
     RiskReasonCode,
     RiskVerdict,
     RunState,
+    SectorClassification,
     Side,
     TraceEvent,
     Universe,
@@ -26,6 +29,8 @@ from trader.schemas.core import (
 
 __all__ = [
     "Announcement",
+    "Delisting",
+    "Dividend",
     "EventSignal",
     "Fill",
     "FundamentalSignal",
@@ -43,6 +48,7 @@ __all__ = [
     "RiskReasonCode",
     "RiskVerdict",
     "RunState",
+    "SectorClassification",
     "Side",
     "TraceEvent",
     "Universe",

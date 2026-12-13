@@ -78,6 +78,10 @@ class Settings(BaseSettings):
     yahoo_min_interval_seconds: float = Field(default=1.0, ge=0)
     yahoo_max_retries: int = Field(default=3, ge=0)
 
+    # ASX reference data (ADR 0004): delisted list (last ~6 months) and listed companies
+    asx_delisted_url: str = "https://www.asx.com.au/asx/1/delisted-companies"
+    asx_company_list_url: str = "https://www.asx.com.au/asx/research/ASXListedCompanies.csv"
+
     # Universe: liquidity proxy for the ASX 200 (FR-DATA-6, ADR 0004)
     universe_size: int = Field(default=200, gt=0)
     universe_lookback_months: int = Field(default=3, gt=0)
