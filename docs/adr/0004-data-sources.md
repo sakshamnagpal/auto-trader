@@ -1,6 +1,6 @@
 # 0004. Data sources for prices, membership, announcements and news
 
-- Status: Accepted (owner decision, 2026-12-13)
+- Status: Accepted (owner decision, 2026-12-13). News (recommendation 5) amended by ADR 0007 if accepted.
 - Date: 2026-12-13
 - Deciders: Sak Nagpal
 

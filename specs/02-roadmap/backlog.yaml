@@ -196,6 +196,23 @@ issues:
       - [ ] Tests with fixtures covering a delisting, a franked dividend and a sector change
 
   # ---------------- M2 Quant baseline ----------------
+  - key: M1-7
+    title: "News ingestion from Yahoo Finance"
+    milestone: "M1 Data layer"
+    labels: ["needs-human", "type:feature", "area:data"]
+    depends_on: ["M1-1", "M1-4"]
+    body: |
+      Ingest news headlines linked to ASX tickers, per ADR 0007. Implements the news part of FR-DATA-2. Blocked until ADR 0007 is accepted; then relabel `agent-ready`.
+
+      **Acceptance criteria**
+      - [ ] Behind a `NewsSource` protocol, with a fake for tests; Yahoo client via `yfinance` (`Ticker("<code>.AX").news`), throttled, with retries
+      - [ ] Ticker links: the queried ticker plus other tags ending in `.AX` (suffix stripped); tags without `.AX` ignored; fixture covers a mixed-exchange item (e.g. `BHP`, `HG=F`, `RIO`, `RIO.AX`)
+      - [ ] Deduplicated by item id (`yahoo:<uuid>`); the same item fetched for two tickers is stored once with both tickers
+      - [ ] Publish timestamps stored in UTC, timezone-aware; title, summary, provider and URL stored; no article body
+      - [ ] Migration adds a nullable `summary` column to `news`; `get_news(conn, tickers, since, as_of)` point-in-time accessor
+      - [ ] Possible gaps reported, as for announcements; a news failure is reported but does not stop the run
+      - [ ] Command to run it for given tickers or the current universe; design section 8 updated
+
   - key: M2-1
     title: "Quant signal service"
     milestone: "M2 Quant baseline"
