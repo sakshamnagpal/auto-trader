@@ -1,6 +1,6 @@
 # 0007. News source: Yahoo Finance headlines, collected forward
 
-- Status: Proposed
+- Status: Accepted (owner decision, 2026-12-13: PR #35 merged and issue #34 approved for implementation)
 - Date: 2026-12-13
 - Deciders: Sak Nagpal
 - Amends: ADR 0004, recommendation 5 ("News: none in v1")
@@ -32,7 +32,7 @@ Yahoo's `stockTickers` mixes exchanges. For a BHP article the tags were `BHP` (t
 
 ## Decision
 
-Proposed:
+Accepted:
 
 1. **Source:** Yahoo Finance news via `yfinance`, behind a `NewsSource` protocol so it can be replaced or joined by another source later.
 2. **Collection:** daily, for every ticker in the universe, alongside announcements. Forward only. Like the announcements endpoint, Yahoo returns only the latest few items, so the job reports possible gaps.

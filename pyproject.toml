@@ -17,6 +17,7 @@ dependencies = [
 trader-backfill = "trader.data.backfill:main"
 trader-reference = "trader.data.reference:main"
 trader-announcements = "trader.data.ingest_announcements:main"
+trader-news = "trader.data.ingest_news:main"
 
 [project.optional-dependencies]
 dev = [

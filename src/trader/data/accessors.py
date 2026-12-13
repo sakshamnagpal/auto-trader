@@ -24,6 +24,7 @@ from trader.schemas import (
     Announcement,
     Delisting,
     Dividend,
+    NewsItem,
     PriceBar,
     SectorClassification,
     Universe,
@@ -281,3 +282,38 @@ def get_sectors(
         )
         for r in rows
     }
+
+
+def get_news(
+    conn: duckdb.DuckDBPyConnection,
+    tickers: Sequence[str],
+    since: datetime,
+    as_of: datetime,
+) -> list[NewsItem]:
+    """News linked to any of `tickers`, published in [`since`, `as_of`].
+
+    Sorted by publication time, then source id. Title and summary are untrusted text.
+    """
+    _require_aware("since", since)
+    _require_aware("as_of", as_of)
+    if not tickers:
+        return []
+    rows = conn.execute(
+        "SELECT source_id, published_at, title, summary, url, publisher, tickers "
+        "FROM news "
+        "WHERE list_has_any(tickers, ?) AND published_at >= ? AND published_at <= ? "
+        "ORDER BY published_at, source_id",
+        [list(tickers), since, as_of],
+    ).fetchall()
+    return [
+        NewsItem(
+            source_id=r[0],
+            published_at=r[1],
+            title=r[2],
+            summary=r[3],
+            url=r[4],
+            publisher=r[5],
+            tickers=tuple(r[6]),
+        )
+        for r in rows
+    ]

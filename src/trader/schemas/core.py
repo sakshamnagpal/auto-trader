@@ -62,6 +62,19 @@ class Announcement(Contract):
     body_text: str | None = None
 
 
+class NewsItem(Contract):
+    """A news article linked to one or more ASX tickers. Title and summary are
+    untrusted text (CLAUDE.md rule 8). The article body is not stored (ADR 0007)."""
+
+    source_id: str = Field(min_length=1)
+    published_at: AwareDatetime
+    title: str
+    summary: str | None = None
+    url: str | None = None
+    publisher: str | None = None
+    tickers: tuple[Ticker, ...] = Field(min_length=1)
+
+
 class Universe(Contract):
     """The tradable universe in force at `as_of`, ranked by median traded value.
 
