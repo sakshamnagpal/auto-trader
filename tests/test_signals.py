@@ -127,6 +127,33 @@ def test_monthly_returns_use_completed_months_only() -> None:
     assert got["A"].tolist() == pytest.approx([0.10, -0.10])
 
 
+def test_month_counts_as_complete_on_its_last_weekday() -> None:
+    # Friday 31 May 2024 is the last weekday of May, and its bar is in the frame.
+    idx = [date(2024, 3, 28), date(2024, 4, 30), date(2024, 5, 30), date(2024, 5, 31)]
+    prices = pd.DataFrame({"A": [100.0, 110.0, 120.0, 121.0]}, index=idx)
+    got = monthly_returns(prices)
+    # Apr: 110/100 - 1 = 0.10; May: 121/110 - 1 = 0.10
+    assert list(got.index) == [(2024, 4), (2024, 5)]
+    assert got["A"].tolist() == pytest.approx([0.10, 0.10])
+
+
+def test_month_ending_in_a_holiday_waits_for_next_month() -> None:
+    # Good Friday 29 March 2024 is March's last weekday, but the ASX is closed, so
+    # the last bar is Thursday 28 March. March only counts once April starts.
+    idx = [date(2024, 1, 31), date(2024, 2, 29), date(2024, 3, 28)]
+    prices = pd.DataFrame({"A": [100.0, 110.0, 99.0]}, index=idx)
+    assert list(monthly_returns(prices).index) == [(2024, 2)]
+    later = pd.concat([prices, pd.DataFrame({"A": [101.0]}, index=[date(2024, 4, 2)])])
+    assert list(monthly_returns(later).index) == [(2024, 2), (2024, 3)]
+
+
+def test_last_weekday_without_its_bar_is_incomplete() -> None:
+    # as_of before the close on Friday 31 May: the frame ends on Thursday 30 May.
+    idx = [date(2024, 3, 28), date(2024, 4, 30), date(2024, 5, 30)]
+    prices = pd.DataFrame({"A": [100.0, 110.0, 120.0]}, index=idx)
+    assert list(monthly_returns(prices).index) == [(2024, 4)]
+
+
 # ---------------------------------------------------------------- residual momentum
 
 

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Mapping
+from datetime import date, timedelta
 from typing import Any
 
 import numpy as np
@@ -92,15 +93,28 @@ def vol_fcst(prices: Frame, p: SignalParams) -> Series:
 # ---------------------------------------------------------------- residual momentum
 
 
+def last_weekday(year: int, month: int) -> date:
+    """The last Monday-to-Friday date of a calendar month."""
+    d = date(year + month // 12, month % 12 + 1, 1) - timedelta(days=1)
+    while d.weekday() >= 5:
+        d -= timedelta(days=1)
+    return d
+
+
 def monthly_returns(prices: Frame) -> Frame:
     """Returns between month-end closes, for completed calendar months only.
 
-    The month containing `t` is treated as incomplete even if `t` is its last
-    trading day: whether more trading days follow is future information.
+    The month containing `t` (the last row) counts as complete only when `t` is
+    the month's last weekday, so a month-end run uses that month as standard
+    implementations do. This uses calendar knowledge, not later data. If the last
+    weekday is a holiday, the month waits until the next month starts. Without an
+    exchange holiday calendar this can only be late, never early.
     """
     keys = np.array([d.year * 12 + d.month - 1 for d in prices.index])
     closes = prices.groupby(keys, sort=True).last()  # last non-NaN close per month
-    closes = closes[closes.index != keys[-1]]
+    t = prices.index[-1]
+    if t != last_weekday(t.year, t.month):
+        closes = closes[closes.index != keys[-1]]
     closes.index = [(int(k) // 12, int(k) % 12 + 1) for k in closes.index]
     return closes.pct_change(fill_method=None).iloc[1:]
 
