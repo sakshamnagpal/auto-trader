@@ -71,6 +71,11 @@ class Settings(BaseSettings):
     # Storage
     duckdb_path: Path = Path("data/trader.duckdb")
 
+    # Universe: liquidity proxy for the ASX 200 (FR-DATA-6, ADR 0004)
+    universe_size: int = Field(default=200, gt=0)
+    universe_lookback_months: int = Field(default=3, gt=0)
+    universe_min_observations: int = Field(default=20, gt=0)
+
     # Ops
     github_token: SecretStr | None = None
 
