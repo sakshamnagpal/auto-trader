@@ -31,6 +31,7 @@ from trader.schemas import (
     NewsItem,
     PriceBar,
     SectorClassification,
+    SplitEvent,
     Universe,
 )
 
@@ -107,7 +108,14 @@ class ResearchData:
 
     def universe(self, as_of: datetime) -> Universe:
         self._check(as_of)
-        return accessors.get_universe(self._conn, as_of)
+        s = self._settings
+        return accessors.get_universe(
+            self._conn,
+            as_of,
+            size=s.universe_size,
+            lookback_months=s.universe_lookback_months,
+            min_observations=s.universe_min_observations,
+        )
 
     def sectors(
         self, tickers: Sequence[str], as_of: datetime, *, backfill: bool = False
@@ -120,6 +128,12 @@ class ResearchData:
     ) -> list[Dividend]:
         self._check(as_of, end)
         return accessors.get_dividends(self._conn, tickers, start, end, as_of)
+
+    def splits(
+        self, tickers: Sequence[str], start: date, end: date, as_of: datetime
+    ) -> list[SplitEvent]:
+        self._check(as_of, end)
+        return accessors.get_splits(self._conn, tickers, start, end, as_of)
 
     def delistings(self, as_of: datetime, tickers: Sequence[str] | None = None) -> list[Delisting]:
         self._check(as_of)

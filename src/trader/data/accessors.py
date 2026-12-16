@@ -27,6 +27,7 @@ from trader.schemas import (
     NewsItem,
     PriceBar,
     SectorClassification,
+    SplitEvent,
     Universe,
 )
 
@@ -228,6 +229,29 @@ def get_dividends(
         )
         for r in rows
     ]
+
+
+def get_splits(
+    conn: duckdb.DuckDBPyConnection,
+    tickers: Sequence[str],
+    start: date,
+    end: date,
+    as_of: datetime,
+) -> list[SplitEvent]:
+    """Splits and consolidations ex-dated `start`..`end` and published by `as_of`,
+    sorted by ticker then ex-date."""
+    _require_aware("as_of", as_of)
+    if start > end:
+        raise ValueError(f"start ({start}) is after end ({end})")
+    if not tickers:
+        return []
+    rows = conn.execute(
+        "SELECT ticker, ex_date, ratio, published_at FROM corporate_actions "
+        "WHERE action_type = 'split' AND list_contains(?, ticker) "
+        "AND ex_date BETWEEN ? AND ? AND published_at <= ? ORDER BY ticker, ex_date",
+        [list(tickers), start, end, as_of],
+    ).fetchall()
+    return [SplitEvent(ticker=r[0], ex_date=r[1], ratio=r[2], published_at=r[3]) for r in rows]
 
 
 def get_delistings(

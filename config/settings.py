@@ -119,6 +119,15 @@ class Settings(BaseSettings):
     cost_spread_tier3_bps: Decimal = Field(default=Decimal("20"), ge=0)
     cost_impact_coef_bps: Decimal = Field(default=Decimal("100"), ge=0)
 
+    # Backtester (issue #14; design 12.8). Decisions are made at the close at
+    # BACKTEST_DECISION_TIME (Sydney), after PRICE_AVAILABLE_TIME.
+    backtest_initial_capital_aud: Decimal = Field(default=Decimal("100000"), gt=0)
+    backtest_decision_time: time = time(17, 30)
+    backtest_settlement_days: int = Field(default=2, ge=0)
+    backtest_adv_days: int = Field(default=20, gt=0)
+    backtest_limit_offset_pct: Decimal = Field(default=Decimal("0.01"), ge=0, lt=1)
+    backtest_min_order_aud: Decimal = Field(default=Decimal("1000"), ge=0)
+
     # Research discipline (FR-EVAL-8, 9, 12; design 12.3, 12.4, 12.6)
     research_holdout_start: date = date(2025, 12, 1)
     research_holdout_months: int = Field(default=12, ge=12)
