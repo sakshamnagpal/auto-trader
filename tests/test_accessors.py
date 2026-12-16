@@ -16,6 +16,7 @@ from hypothesis import strategies as st
 from trader.data.accessors import (
     get_announcements,
     get_prices,
+    get_splits,
     get_universe,
     rebalance_date,
 )
@@ -409,3 +410,18 @@ def test_no_accessor_looks_ahead(
     finally:
         full.close()
         truncated.close()
+
+
+def test_get_splits_is_point_in_time(conn: duckdb.DuckDBPyConnection) -> None:
+    published = datetime(2024, 3, 4, tzinfo=SYDNEY)
+    conn.execute(
+        "INSERT INTO corporate_actions VALUES ('AAA', ?, 'split', 2, 'test', ?, ?)",
+        [date(2024, 3, 4), published, INGESTED],
+    )
+    start, end = date(2024, 3, 1), date(2024, 3, 31)
+    assert get_splits(conn, ["AAA"], start, end, published - timedelta(seconds=1)) == []
+    (split,) = get_splits(conn, ["AAA"], start, end, published)
+    assert (split.ticker, split.ex_date, split.ratio) == ("AAA", date(2024, 3, 4), Decimal(2))
+    assert get_splits(conn, ["BBB"], start, end, published) == []
+    with pytest.raises(ValueError):
+        get_splits(conn, ["AAA"], start, end, datetime(2024, 3, 5))  # noqa: DTZ001

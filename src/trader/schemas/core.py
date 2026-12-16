@@ -100,6 +100,16 @@ class Dividend(Contract):
     published_at: AwareDatetime
 
 
+class SplitEvent(Contract):
+    """A share split or consolidation effective on `ex_date`. `ratio` is new shares
+    per old share (4 for a 4-for-1 split, 0.5 for a 1-for-2 consolidation)."""
+
+    ticker: Ticker
+    ex_date: CalendarDate
+    ratio: Decimal = Field(gt=0)
+    published_at: AwareDatetime
+
+
 class Delisting(Contract):
     """A removal from the ASX official list. `final_return` is None unless recorded
     by `as_of`."""
