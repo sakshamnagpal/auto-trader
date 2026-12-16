@@ -12,6 +12,9 @@ Point-in-time stamps:
   rather than early.
 - A row whose values change on a later run (a vendor correction) is restamped with
   the ingestion time, because the corrected value was not known before then.
+- Manual corrections (`trader.data.corrections`, issue #46) are applied on top of
+  vendor data on every run. A vendor-error correction keeps the row's original
+  stamp; any other correction is stamped at its `recorded_at`.
 """
 
 from __future__ import annotations
@@ -25,6 +28,7 @@ import duckdb
 
 from config.settings import get_settings
 from trader.data.adjust import adjust
+from trader.data.corrections import Patch, corrected_tickers, corrections, patch_history
 from trader.data.sources.base import (
     CashDividend,
     PriceHistory,
@@ -48,6 +52,7 @@ class IngestReport:
     bars_updated: int = 0
     actions_inserted: int = 0
     actions_updated: int = 0
+    rows_deleted: int = 0
     adjusted_tickers: list[str] = field(default_factory=list)
     failures: dict[str, str] = field(default_factory=dict)
 
@@ -87,9 +92,10 @@ def ingest_prices(
             report.failures[ticker] = str(exc)
             log.error("price_fetch_failed", ticker=ticker, source=source.name, error=str(exc))
             continue
+        patch = patch_history(history, corrections(conn, [ticker]), available_time)
         conn.execute("BEGIN TRANSACTION")
         try:
-            changed = _store_history(conn, history, start, end, now, available_time, report)
+            changed = _store_history(conn, patch, start, end, now, available_time, report)
             if changed:
                 _rebuild_adjusted(conn, ticker, now)
                 report.adjusted_tickers.append(ticker)
@@ -103,24 +109,125 @@ def ingest_prices(
     return report
 
 
+def apply_corrections(
+    conn: duckdb.DuckDBPyConnection,
+    tickers: Sequence[str] | None = None,
+    *,
+    now: datetime | None = None,
+) -> IngestReport:
+    """Apply recorded corrections to stored data without fetching from the vendor,
+    then rebuild the adjusted series of every ticker that changed. Idempotent."""
+    now = now if now is not None else datetime.now(UTC)
+    if now.tzinfo is None:
+        raise ValueError("now must be timezone-aware")
+    available_time = get_settings().price_available_time
+    report = IngestReport()
+    for ticker in tickers if tickers is not None else corrected_tickers(conn):
+        report.tickers += 1
+        stored = _stored_history(conn, ticker)
+        if not stored.bars:
+            continue
+        patch = patch_history(stored, corrections(conn, [ticker]), available_time)
+        start, end = stored.bars[0].date, stored.bars[-1].date
+        conn.execute("BEGIN TRANSACTION")
+        try:
+            changed = _store_history(conn, patch, start, end, now, available_time, report)
+            if changed:
+                _rebuild_adjusted(conn, ticker, now)
+                report.adjusted_tickers.append(ticker)
+            conn.execute("COMMIT")
+        except Exception as exc:
+            conn.execute("ROLLBACK")
+            report.failures[ticker] = str(exc)
+            log.error("corrections_failed", ticker=ticker, error=str(exc))
+            continue
+        log.info("corrections_applied", ticker=ticker, corrections=patch.applied, changed=changed)
+    return report
+
+
+def _stored_history(conn: duckdb.DuckDBPyConnection, ticker: str) -> PriceHistory:
+    """The ticker's stored bars and actions, as a PriceHistory (source 'stored')."""
+    bars = tuple(
+        SourceBar(date=r[0], open=r[1], high=r[2], low=r[3], close=r[4], volume=r[5])
+        for r in conn.execute(
+            "SELECT date, open, high, low, close, volume FROM prices_raw WHERE ticker = ? "
+            "ORDER BY date",
+            [ticker],
+        ).fetchall()
+    )
+    sources = conn.execute(
+        "SELECT source FROM prices_raw WHERE ticker = ? ORDER BY date DESC LIMIT 1", [ticker]
+    ).fetchone()
+    splits = tuple(
+        Split(ex_date=r[0], ratio=r[1])
+        for r in conn.execute(
+            "SELECT ex_date, ratio FROM corporate_actions WHERE ticker = ? "
+            "AND action_type = 'split' ORDER BY ex_date",
+            [ticker],
+        ).fetchall()
+    )
+    dividends = tuple(
+        CashDividend(ex_date=r[0], amount=r[1], currency=r[2])
+        for r in conn.execute(
+            "SELECT ex_date, amount, currency FROM dividends WHERE ticker = ? AND amount > 0 "
+            "ORDER BY ex_date",
+            [ticker],
+        ).fetchall()
+    )
+    return PriceHistory(
+        ticker=ticker,
+        source=sources[0] if sources else "stored",
+        bars=bars,
+        splits=splits,
+        dividends=dividends,
+    )
+
+
 # ---------------------------------------------------------------- raw storage
 
 
 def _store_history(
     conn: duckdb.DuckDBPyConnection,
-    history: PriceHistory,
+    patch: Patch,
     start: date,
     end: date,
     now: datetime,
     available_time: time,
     report: IngestReport,
 ) -> bool:
+    history = patch.history
     ticker = history.ticker
     changed = False
-    changed |= _upsert_bars(conn, ticker, history, start, end, now, available_time, report)
-    changed |= _upsert_splits(conn, ticker, history.source, history.splits, now, report)
-    changed |= _upsert_dividends(conn, ticker, history.source, history.dividends, now, report)
+    changed |= _upsert_bars(
+        conn, ticker, history, start, end, now, available_time, report, patch.bar_available
+    )
+    changed |= _upsert_splits(
+        conn, ticker, history.source, history.splits, now, report, patch.split_published
+    )
+    changed |= _upsert_dividends(
+        conn, ticker, history.source, history.dividends, now, report, patch.dividend_published
+    )
+    changed |= _delete_corrected(conn, ticker, patch, report)
     return changed
+
+
+def _delete_corrected(
+    conn: duckdb.DuckDBPyConnection, ticker: str, patch: Patch, report: IngestReport
+) -> bool:
+    removed = 0
+    for table, column, dates, extra in (
+        ("prices_raw", "date", patch.deleted_bars, ""),
+        ("corporate_actions", "ex_date", patch.deleted_splits, " AND action_type = 'split'"),
+        ("dividends", "ex_date", patch.deleted_dividends, ""),
+    ):
+        for d in sorted(dates):
+            row = conn.execute(
+                f"DELETE FROM {table} WHERE ticker = ? AND {column} = ?{extra} RETURNING 1",
+                [ticker, d],
+            ).fetchall()
+            removed += len(row)
+    report.rows_deleted += removed
+    return removed > 0
 
 
 def _upsert_bars(
@@ -132,7 +239,10 @@ def _upsert_bars(
     now: datetime,
     available_time: time,
     report: IngestReport,
+    stamps: dict[date, datetime] | None = None,
 ) -> bool:
+    """`stamps` gives the `available_at` of manually corrected bars."""
+    stamps = stamps or {}
     existing = {
         row[0]: tuple(row[1:])
         for row in conn.execute(
@@ -147,10 +257,11 @@ def _upsert_bars(
         values = (bar.open, bar.high, bar.low, bar.close, bar.volume)
         old = existing.get(bar.date)
         if old is None:
-            available_at = _at_sydney(bar.date, available_time)
+            available_at = stamps.get(bar.date, _at_sydney(bar.date, available_time))
             inserts.append((ticker, bar.date, *values, history.source, available_at, now))
         elif old != values:
-            updates.append((*values, history.source, now, now, ticker, bar.date))
+            available_at = stamps.get(bar.date, now)
+            updates.append((*values, history.source, available_at, now, ticker, bar.date))
     if inserts:
         conn.executemany(
             "INSERT INTO prices_raw (ticker, date, open, high, low, close, volume, source, "
@@ -176,7 +287,9 @@ def _upsert_splits(
     splits: Sequence[Split],
     now: datetime,
     report: IngestReport,
+    stamps: dict[date, datetime] | None = None,
 ) -> bool:
+    stamps = stamps or {}
     changed = False
     for split in splits:
         row = conn.execute(
@@ -192,7 +305,7 @@ def _upsert_splits(
                     split.ex_date,
                     split.ratio,
                     source,
-                    _at_sydney(split.ex_date, time()),
+                    stamps.get(split.ex_date, _at_sydney(split.ex_date, time())),
                     now,
                 ],
             )
@@ -202,7 +315,7 @@ def _upsert_splits(
             conn.execute(
                 "UPDATE corporate_actions SET ratio = ?, source = ?, published_at = ?, "
                 "ingested_at = ? WHERE ticker = ? AND ex_date = ? AND action_type = 'split'",
-                [split.ratio, source, now, now, ticker, split.ex_date],
+                [split.ratio, source, stamps.get(split.ex_date, now), now, ticker, split.ex_date],
             )
             report.actions_updated += 1
             changed = True
@@ -216,8 +329,10 @@ def _upsert_dividends(
     dividends: Sequence[CashDividend],
     now: datetime,
     report: IngestReport,
+    stamps: dict[date, datetime] | None = None,
 ) -> bool:
     """Franking and pay dates are not touched: price sources do not carry them."""
+    stamps = stamps or {}
     changed = False
     for div in dividends:
         row = conn.execute(
@@ -234,7 +349,7 @@ def _upsert_dividends(
                     div.amount,
                     div.currency,
                     source,
-                    _at_sydney(div.ex_date, time()),
+                    stamps.get(div.ex_date, _at_sydney(div.ex_date, time())),
                     now,
                 ],
             )
@@ -244,7 +359,15 @@ def _upsert_dividends(
             conn.execute(
                 "UPDATE dividends SET amount = ?, currency = ?, source = ?, published_at = ?, "
                 "ingested_at = ? WHERE ticker = ? AND ex_date = ?",
-                [div.amount, div.currency, source, now, now, ticker, div.ex_date],
+                [
+                    div.amount,
+                    div.currency,
+                    source,
+                    stamps.get(div.ex_date, now),
+                    now,
+                    ticker,
+                    div.ex_date,
+                ],
             )
             report.actions_updated += 1
             changed = True

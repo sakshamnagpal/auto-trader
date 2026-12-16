@@ -348,3 +348,16 @@ def test_quality_settings_validated(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("QUALITY_MAX_MISSING_PCT", "1.5")
     with pytest.raises(ValueError):
         Settings()
+
+
+def test_jump_not_matching_split_ratio_fails(conn: duckdb.DuckDBPyConnection) -> None:
+    # A 4-for-1 split cannot explain a fall to 5 from 10 (issue #46).
+    for d in DAYS[-3:]:
+        add_bar(conn, "AAA", d, close="5")
+    split_day = DAYS[-3]
+    conn.execute(
+        "INSERT INTO corporate_actions VALUES ('AAA', ?, 'split', 4, 'test', ?, ?)",
+        [split_day, datetime.combine(split_day, time(0), tzinfo=SYDNEY), INGESTED],
+    )
+    c = check(gate(conn), "unexplained_jumps")
+    assert not c.passed and "not explained by split ratio 4" in c.detail

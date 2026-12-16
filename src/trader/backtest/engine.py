@@ -58,6 +58,7 @@ from trader.backtest.result import (
 from trader.backtest.strategy import RiskHook, Strategy, StrategyContext
 from trader.costs import cost_breakdown
 from trader.data.accessors import MARKET_TZ, rebalance_date
+from trader.data.corrections import correction_note
 from trader.fills import limit_fill_price
 from trader.research.data import ResearchData
 from trader.research.registry import family_deflated_sharpe, record_trial
@@ -166,6 +167,9 @@ class _Prices:
     def on(self, ticker: str, day: date, as_of: datetime) -> PriceBar | None:
         last = self.known(ticker, day, as_of, 1)
         return last[0] if last and last[0].date == day else None
+
+    def tickers(self) -> list[str]:
+        return sorted(self._bars)
 
     def last_close(self, ticker: str, day: date, as_of: datetime) -> Decimal | None:
         last = self.known(ticker, day, as_of, 1)
@@ -877,6 +881,19 @@ def _finish(
     if daily_sharpe is not None:
         dsr, n_trials = family_deflated_sharpe(conn, config.strategy, returns)
         metrics = metrics.model_copy(update={"deflated_sharpe": dsr, "n_trials": n_trials})
+    caveats = _caveats(
+        data,
+        calendar,
+        risk_hook,
+        no_return,
+        stale,
+        backfilled,
+        s.market_proxy_ticker,
+        last_as_of,
+    )
+    note = correction_note(conn, prices.tickers(), calendar[0], last)
+    if note:
+        caveats.append(note)
     return BacktestResult(
         trial_id=trial.trial_id,
         config=record,
@@ -885,18 +902,7 @@ def _finish(
         trades=tuple(book.trades),
         round_trips=tuple(book.trips),
         metrics=metrics,
-        caveats=tuple(
-            _caveats(
-                data,
-                calendar,
-                risk_hook,
-                no_return,
-                stale,
-                backfilled,
-                s.market_proxy_ticker,
-                last_as_of,
-            )
-        ),
+        caveats=tuple(caveats),
         delisted_without_return=tuple(sorted(no_return)),
         stale_tickers=tuple(stale),
         backfilled_sectors=tuple(sorted(backfilled)),

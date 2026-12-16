@@ -18,7 +18,8 @@ Checks:
 - duplicates: the same (ticker, date) bar twice, or the same announcement (ticker,
   time, title) under two source ids.
 - unexplained_jumps: a close-to-close move on raw prices above QUALITY_MAX_JUMP_PCT
-  with no corporate action ex-dated between the two bars.
+  that the splits ex-dated between the two bars do not explain: the move times the
+  product of their ratios must be within AUDIT_ACTION_TOLERANCE of 1 (issue #46).
 
 A per-ticker check fails when more than QUALITY_MAX_FAILING_TICKERS tickers break it.
 The default, 0, is strict: one bad ticker stops the run.
@@ -36,6 +37,7 @@ import duckdb
 
 from config.settings import Settings, get_settings
 from trader.data.accessors import MARKET_TZ, get_announcements, get_prices
+from trader.data.audit import explains_move
 from trader.schemas import PriceBar, QualityCheck, QualityReport, RunState, TraceEvent
 
 _SHOW = 10  # offenders listed in a detail string
@@ -175,12 +177,13 @@ def _unexplained_jumps(
     as_of: datetime,
     s: Settings,
 ) -> QualityCheck:
-    actions: dict[str, list[date]] = defaultdict(list)
-    for ticker, ex_date in conn.execute(
-        "SELECT ticker, ex_date FROM corporate_actions WHERE published_at <= ? AND ex_date <= ?",
+    actions: dict[str, list[tuple[date, Decimal]]] = defaultdict(list)
+    for ticker, ex_date, ratio in conn.execute(
+        "SELECT ticker, ex_date, ratio FROM corporate_actions "
+        "WHERE action_type = 'split' AND published_at <= ? AND ex_date <= ?",
         [as_of, window[-1]],
     ).fetchall():
-        actions[ticker].append(ex_date)
+        actions[ticker].append((ex_date, ratio))
 
     limit = Decimal(str(s.quality_max_jump_pct))
     offenders: dict[str, str] = {}
@@ -191,10 +194,18 @@ def _unexplained_jumps(
             move = cur.close / prev.close - 1
             if abs(move) <= limit:
                 continue
-            if any(prev.date < ex <= cur.date for ex in actions[ticker]):
-                continue
-            offenders[ticker] = f"{move:+.1%} on {cur.date} with no corporate action"
-            break
+            between = [r for ex, r in actions[ticker] if prev.date < ex <= cur.date]
+            if not between:
+                offenders[ticker] = f"{move:+.1%} on {cur.date} with no corporate action"
+                break
+            ratio = Decimal(1)
+            for r in between:
+                ratio *= r
+            if not explains_move(prev.close, cur.close, ratio, s.audit_action_tolerance):
+                offenders[ticker] = (
+                    f"{move:+.1%} on {cur.date} not explained by split ratio {ratio}"
+                )
+                break
     return _offenders("unexplained_jumps", offenders, s.quality_max_failing_tickers)
 
 
