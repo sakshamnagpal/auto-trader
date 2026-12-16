@@ -751,7 +751,9 @@ def _caveats(
     out = [
         "Survivorship bias: the universe is rebuilt each quarter from stored prices, so "
         "it only contains tickers whose history was loaded. Companies that delisted "
-        "before the backfill and were never loaded are missing, which flatters results. "
+        "before the backfill and were never loaded are missing, so absolute returns and "
+        "alpha against the benchmark are upper bounds; compare variants on active "
+        "returns instead (ADR 0010). "
         + (
             f"Delistings are known only as published from {first.date()}."
             if first

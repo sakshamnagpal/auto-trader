@@ -351,6 +351,40 @@ issues:
       - [ ] Price-only alpha compared with the naive baseline on active returns, with confidence intervals and deflated Sharpe
       - [ ] Nightly workflow re-runs it on a fixed dataset and fails on unexpected metric drift
 
+  - key: M2-11
+    title: "History-wide price data audit and manual corrections"
+    milestone: "M2 Quant baseline"
+    labels: ["agent-ready", "type:feature", "area:data"]
+    depends_on: ["M1-3", "M1-5"]
+    body: |
+      The 2026-12-16 dry run (34 large caps plus STW, Yahoo, 2010 to 2025) found vendor errors that the FR-DATA-5 quality gate misses. That gate only looks at the last 20 trading days, and it treats any corporate action on a date as explaining a jump. This issue adds a full-history audit and a way to correct bad values.
+
+      **Found in the dry run**
+      - **Silent back-adjustment.** Yahoo rescales prices before demergers without reporting an action. WES before the 2018 Coles demerger shows about A$31 against about A$46 traded; BHP before the 2015 South32 demerger is similar. Our "raw" prices are therefore not as traded before such events. Returns stay continuous, so signals are mostly unaffected, but price levels, traded value and price steps are wrong.
+      - **Capital returns as fractional splits.** For example WES 0.9876 (2013), WES 0.9827 (2014), IAG 0.976 (2018), SUN 0.971 (2019). The backtester treats these as share consolidations.
+      - **Corrupted event bars.** SUN on 2025-02-17 has a zero-volume bar at 23.452 between 19.96 and 18.91, and a false -19% move in the adjusted prices on 2025-02-18. The quality gate passes it, because a corporate action is recorded that day.
+      - **Sub-cent, untraded history.** PLS from 2011 to 2015 sits at about A$0.007 with zero-volume runs and daily moves of 30% to 100%.
+
+      **Acceptance criteria**
+      - [ ] `uv run trader-data-audit [--tickers ...] [--db ...]` scans the full stored history and writes `reports/data_audit/<date>/` (markdown plus CSV), with one row per finding: ticker, date, check, values and severity. Checks:
+        - [ ] Raw close off the ASX price grid (`trader.fills.price_step`), which signals silent vendor adjustment; reported as contiguous runs, not as single days
+        - [ ] Split ratio between 0.8 and 1.0 exclusive, which suggests a capital return reported as a split
+        - [ ] Zero-volume bar on, or next to, a corporate-action ex-date
+        - [ ] Adjusted daily move beyond `AUDIT_MAX_ADJ_MOVE` (default 25%), whether or not an action is recorded
+        - [ ] An action that does not explain the jump: the raw move differs from the split ratio by more than `AUDIT_ACTION_TOLERANCE` (default 5%)
+        - [ ] Close below A$0.01, or a run of identical closes with zero volume longer than `QUALITY_STALE_REPEAT_DAYS`
+      - [ ] The quality gate's `unexplained_jumps` check uses the ratio-consistency rule above, rather than accepting any action on the date
+      - [ ] A `price_corrections` table (migration) for manual overrides: ticker, date, field or action, corrected value, reason, `recorded_at`, author. Ingestion applies corrections to `prices_raw` or `corporate_actions` and rebuilds `prices_adj`. A correction is recorded data and is never written into the raw vendor cache.
+      - [ ] Tests: each check on synthetic data, including the SUN and WES patterns above; corrections are applied and idempotent; the audit reads data only.
+
+      **Needs an owner decision before implementation (point in time):** from when is a manual correction visible?
+      - **(a) From the original bar's `available_at`.** The value is what the market actually traded, so research sees the true history.
+      - **(b) From `recorded_at`.** This is strict point in time, but the existing restamping rule then hides the bar from every backtest dated before the correction.
+
+      The proposed default is (a), limited to corrections whose reason is a vendor error, and stated in reports alongside ADR 0008. Comment before starting if that is wrong.
+
+      Related: ADR 0010 (survivorship accepted) treats these data errors as a separate problem.
+
   - key: M3-9
     title: "Drawdown event recording and staged re-entry"
     milestone: "M3 Risk and execution"
