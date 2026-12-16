@@ -43,6 +43,7 @@ from trader.backtest.engine import BacktestConfig, decision_time, run_backtest
 from trader.backtest.ic import CrossSection, SignalIc, analyse
 from trader.backtest.strategy import Decision, StrategyContext, orders_for_target_weights
 from trader.data.accessors import rebalance_date
+from trader.data.corrections import correction_note
 from trader.data.signal_gates import record_gate
 from trader.data.store import connect, migrate
 from trader.observability.logging import configure_logging, get_logger
@@ -349,6 +350,9 @@ def run_signal_report(
         caveats.append(
             f"Sectors filled from a later snapshot (ADR 0008) for {len(backfilled)} tickers."
         )
+    note = correction_note(conn, sorted(_window_tickers(sections)), cfg.start, cfg.end)
+    if note:
+        caveats.append(note)
     return SignalReport(
         config=record,
         trial_id=trial.trial_id,
@@ -359,6 +363,10 @@ def run_signal_report(
         backfilled_sectors=tuple(sorted(backfilled)),
         caveats=tuple(caveats),
     )
+
+
+def _window_tickers(sections: Sequence[CrossSection]) -> set[str]:
+    return {t for cs in sections for by_ticker in cs.signals.values() for t in by_ticker}
 
 
 def _fmt(value: float | None, digits: int = 3) -> str:

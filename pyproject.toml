@@ -21,6 +21,8 @@ trader-reference = "trader.data.reference:main"
 trader-announcements = "trader.data.ingest_announcements:main"
 trader-news = "trader.data.ingest_news:main"
 trader-signal-report = "trader.backtest.signal_report:main"
+trader-data-audit = "trader.data.audit:main"
+trader-price-correction = "trader.data.correct:main"
 
 [project.optional-dependencies]
 dev = [

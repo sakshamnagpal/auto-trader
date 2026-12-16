@@ -144,6 +144,10 @@ class Settings(BaseSettings):
     confidence_level: float = Field(default=0.95, gt=0, lt=1)
 
     # Data-quality gate (FR-DATA-5)
+    # A recorded split explains a raw move only when close/prev x ratio is within
+    # AUDIT_ACTION_TOLERANCE of 1 (issue #46; also used by the history-wide audit).
+    audit_action_tolerance: float = Field(default=0.05, gt=0, lt=1)
+    audit_max_adj_move: float = Field(default=0.25, gt=0)
     quality_lookback_days: int = Field(default=20, gt=1)
     quality_max_missing_pct: float = Field(default=0.10, ge=0, lt=1)
     quality_max_stale_lag_days: int = Field(default=0, ge=0)

@@ -2,6 +2,7 @@
 
 from trader.schemas.core import (
     Announcement,
+    CorrectionTarget,
     CostBreakdown,
     Delisting,
     Dividend,
@@ -18,6 +19,7 @@ from trader.schemas.core import (
     PortfolioSnapshot,
     Position,
     PriceBar,
+    PriceCorrection,
     QualityCheck,
     QualityReport,
     QuantSignal,
@@ -37,6 +39,7 @@ from trader.schemas.core import (
 
 __all__ = [
     "Announcement",
+    "CorrectionTarget",
     "CostBreakdown",
     "Delisting",
     "Dividend",
@@ -53,6 +56,7 @@ __all__ = [
     "PortfolioSnapshot",
     "Position",
     "PriceBar",
+    "PriceCorrection",
     "QualityCheck",
     "QualityReport",
     "QuantSignal",

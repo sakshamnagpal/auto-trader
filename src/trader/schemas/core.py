@@ -12,7 +12,7 @@ from decimal import Decimal
 from enum import StrEnum
 from typing import Annotated, Any, Literal
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
 
 def _require_tz(value: datetime) -> datetime:
@@ -108,6 +108,54 @@ class SplitEvent(Contract):
     ex_date: CalendarDate
     ratio: Decimal = Field(gt=0)
     published_at: AwareDatetime
+
+
+class CorrectionTarget(StrEnum):
+    BAR = "bar"
+    SPLIT = "split"
+    DIVIDEND = "dividend"
+
+
+_CORRECTION_FIELDS: dict[str, frozenset[str]] = {
+    "bar": frozenset({"open", "high", "low", "close", "volume"}),
+    "split": frozenset({"ratio"}),
+    "dividend": frozenset({"amount"}),
+}
+
+
+class PriceCorrection(Contract):
+    """A manual override of vendor price data (issue #46). Either `is_delete`, or a
+    `field` of the target with its corrected `value`. With `vendor_error`, the
+    corrected row keeps its original availability; otherwise it becomes known at
+    `recorded_at`."""
+
+    correction_id: str
+    ticker: Ticker
+    date: CalendarDate
+    target: CorrectionTarget
+    field: str | None = None
+    value: Decimal | None = Field(default=None, ge=0)
+    is_delete: bool = False
+    reason: str = Field(min_length=10)
+    vendor_error: bool = True
+    author: str = Field(min_length=1)
+    recorded_at: AwareDatetime
+
+    @model_validator(mode="after")
+    def _shape(self) -> PriceCorrection:
+        if self.is_delete:
+            if self.field is not None or self.value is not None:
+                raise ValueError("a delete takes no field or value")
+            return self
+        if self.field not in _CORRECTION_FIELDS[self.target.value]:
+            raise ValueError(f"field must be one of {sorted(_CORRECTION_FIELDS[self.target])}")
+        if self.value is None:
+            raise ValueError("a correction needs a value")
+        if self.field != "volume" and self.value <= 0:
+            raise ValueError(f"{self.field} must be positive")
+        if self.field == "volume" and self.value != self.value.to_integral_value():
+            raise ValueError("volume must be a whole number")
+        return self
 
 
 class Delisting(Contract):
