@@ -151,6 +151,26 @@ class ResearchTrial(Contract):
     created_at: AwareDatetime
 
 
+class SignalGate(Contract):
+    """One signal gate evaluation (FR-SIG-8, design 10.5). `passed` needs a rank IC
+    t-statistic of at least the threshold at `horizon_days` and a positive net
+    return in the signal's standalone backtest."""
+
+    gate_id: str
+    signal: str = Field(min_length=1)
+    evaluated_at: AwareDatetime
+    window_start: CalendarDate
+    window_end: CalendarDate
+    horizon_days: int = Field(gt=0)
+    mean_ic: float | None = None
+    ic_tstat: float | None = None
+    n_dates: int = Field(ge=0)
+    backtest_net_return: float | None = None
+    backtest_trial_id: str | None = None
+    passed: bool
+    config_hash: str
+
+
 class HoldoutOpening(Contract):
     """One opening of the holdout (FR-EVAL-12)."""
 

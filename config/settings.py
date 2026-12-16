@@ -108,6 +108,14 @@ class Settings(BaseSettings):
     signal_min_coverage: float = Field(default=0.9, gt=0, le=1)
     market_proxy_ticker: str = Field(default="STW", pattern=r"^[A-Z0-9.]+$")
 
+    # Signal research report and gate (issue #21; FR-EVAL-5, FR-SIG-8; design 10.5, 12.1)
+    signal_ic_step_days: int = Field(default=1, gt=0)
+    signal_ic_min_names: int = Field(default=20, gt=1)
+    signal_ic_min_sector_names: int = Field(default=10, gt=1)
+    signal_gate_horizon_days: int = Field(default=21, gt=0)
+    signal_gate_min_tstat: float = Field(default=2.0, gt=0)
+    signal_gate_top_n: int = Field(default=12, gt=0)
+
     # Transaction cost model (issue #13). Brokerage: IBKR fixed ASX pricing, ex GST.
     cost_brokerage_pct: Decimal = Field(default=Decimal("0.0008"), ge=0)
     cost_brokerage_min_aud: Decimal = Field(default=Decimal("6.00"), ge=0)

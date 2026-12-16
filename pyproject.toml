@@ -20,6 +20,7 @@ trader-backfill = "trader.data.backfill:main"
 trader-reference = "trader.data.reference:main"
 trader-announcements = "trader.data.ingest_announcements:main"
 trader-news = "trader.data.ingest_news:main"
+trader-signal-report = "trader.backtest.signal_report:main"
 
 [project.optional-dependencies]
 dev = [
