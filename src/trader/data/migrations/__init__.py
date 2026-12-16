@@ -10,6 +10,7 @@ from trader.data.migrations import (
     m0002_reference_data,
     m0003_news_summary,
     m0004_research,
+    m0005_signal_gates,
 )
 from trader.data.migrations._base import Migration
 
@@ -18,6 +19,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     m0002_reference_data.MIGRATION,
     m0003_news_summary.MIGRATION,
     m0004_research.MIGRATION,
+    m0005_signal_gates.MIGRATION,
 )
 
 __all__ = ["MIGRATIONS", "Migration"]

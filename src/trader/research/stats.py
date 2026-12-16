@@ -201,3 +201,58 @@ def bootstrap_ci(
         except (ValueError, ZeroDivisionError):
             continue
     return percentile_interval(stats, confidence)
+
+
+# ---------------------------------------------------------------- IC statistics
+
+
+def newey_west_tstat(series: Sequence[float], lags: int) -> float | None:
+    """t-statistic of the mean of `series` with a Newey-West (Bartlett kernel)
+    standard error over `lags` lags, for overlapping observations (design 12.1).
+    None with fewer than 2 values, or when the variance estimate is not positive."""
+    n = len(series)
+    if n < 2:
+        return None
+    if lags < 0:
+        raise ValueError("lags must be non-negative")
+    mean = sum(series) / n
+    d = [x - mean for x in series]
+    lrv = sum(v * v for v in d) / n
+    for lag in range(1, min(lags, n - 1) + 1):
+        gamma = sum(d[t] * d[t - lag] for t in range(lag, n)) / n
+        lrv += 2 * (1 - lag / (lags + 1)) * gamma
+    if lrv <= 0:
+        return None
+    return mean / math.sqrt(lrv / n)
+
+
+def _ranks(values: Sequence[float]) -> list[float]:
+    """1-based ranks, ties given their average rank."""
+    order = sorted(range(len(values)), key=lambda i: values[i])
+    ranks = [0.0] * len(values)
+    i = 0
+    while i < len(order):
+        j = i
+        while j + 1 < len(order) and values[order[j + 1]] == values[order[i]]:
+            j += 1
+        for k in range(i, j + 1):
+            ranks[order[k]] = (i + j) / 2 + 1
+        i = j + 1
+    return ranks
+
+
+def spearman(x: Sequence[float], y: Sequence[float]) -> float | None:
+    """Spearman rank correlation (Pearson on average ranks). None if either side is
+    constant or there are fewer than 2 pairs."""
+    if len(x) != len(y):
+        raise ValueError("x and y differ in length")
+    if len(x) < 2:
+        return None
+    rx, ry = _ranks(x), _ranks(y)
+    mx, my = sum(rx) / len(rx), sum(ry) / len(ry)
+    sxy = sum((a - mx) * (b - my) for a, b in zip(rx, ry, strict=True))
+    sxx = sum((a - mx) ** 2 for a in rx)
+    syy = sum((b - my) ** 2 for b in ry)
+    if sxx == 0 or syy == 0:
+        return None
+    return sxy / math.sqrt(sxx * syy)

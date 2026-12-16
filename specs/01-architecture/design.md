@@ -299,6 +299,8 @@ The "price-only alpha model" in the ablation uses only the price-based features 
 
 A signal enters the alpha model when its 21-day rank IC has a Newey-West t-statistic of at least 2 on the research window (holdout excluded), and its standalone top-N backtest is positive after costs. The gate result and its date are stored with the signal definition.
 
+Implementation (issue #21): `uv run trader-signal-report` (`trader.backtest.signal_report`) evaluates the four ranking signals' z-scores. The horizon is `SIGNAL_GATE_HORIZON_DAYS` (21) for every signal and the threshold is `SIGNAL_GATE_MIN_TSTAT` (2). The standalone backtest runs through the backtester (section 12.8): the top `SIGNAL_GATE_TOP_N` (12) names by z-score, equal weight, rebalanced on the first trading day of each month, with the default costs. It passes when its total net return is above 0. The default window runs from the first market-proxy bar plus `SIGNAL_RESID_WINDOW_MONTHS` to the day before the holdout. Each evaluation is appended to `signal_gates` (migration 0005), and `trader.data.signal_gates.latest_gate(conn, signal, as_of)` returns the result in force at a date. The IC run is logged as a trial (family `signal_ic`), and each gate backtest is logged too (family `gate:<signal>`). An owner override (FR-SIG-8) is recorded in an ADR, not in this table.
+
 ## 11. Portfolio construction [A1]
 
 `trader.construction` is a pure function of `AlphaScore`s, volatility forecasts, a covariance estimate, `MarketContext`, `PortfolioSnapshot` and settings. Default parameters:
@@ -352,6 +354,14 @@ Mean-variance optimisation with an explicit turnover penalty and a factor risk m
 - Spearman rank correlation, across the universe on date `t`, between the signal and the forward return from the open on `t+1` to the close on `t+h`, for `h` in {1, 5, 21}.
 - Reported as the mean, with a Newey-West t-statistic using `h - 1` lags because daily-sampled horizons overlap.
 - Also reported by year and by sector, with signal turnover (one minus the rank autocorrelation of the signal day to day).
+- Implementation (`trader.backtest.ic`, pure; statistics in `trader.research.stats`):
+  - Dates are every `SIGNAL_IC_STEP_DAYS` (1) trading days. With step `k`, the Newey-West lags are `max(0, ceil(h / k) - 1)`.
+  - The cross-section is the point-in-time universe without the market proxy. A date needs `SIGNAL_IC_MIN_NAMES` (20) stocks with a forward return.
+  - Sector ICs are computed within each sector's cross-section and need `SIGNAL_IC_MIN_SECTOR_NAMES` (10) stocks.
+  - Forward returns use adjusted prices and never run past the window end.
+  - Turnover is one minus the mean Spearman correlation of the signal between consecutive sample dates.
+  - Ties take average ranks.
+  - The report goes to `reports/signals/<date>/`: `report.md` plus CSVs and `summary.json`. It has no charts yet.
 
 Rough statistical power for a 200-stock universe, where the standard deviation of IC over time is about 0.10:
 
