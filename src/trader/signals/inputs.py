@@ -16,8 +16,9 @@ import pandas as pd
 
 from config.settings import Settings, get_settings
 from trader.data.accessors import MARKET_TZ, get_prices, get_sectors
-from trader.schemas import QuantSignal
+from trader.schemas import CovarianceEstimate, QuantSignal
 from trader.signals.compute import compute_quant_signals
+from trader.signals.covariance import CovarianceParams, covariance
 from trader.signals.params import SignalParams
 
 
@@ -105,3 +106,29 @@ def quant_signals_at(
     return compute_quant_signals(
         inputs.prices, inputs.market, inputs.sectors, as_of, inputs.data_version
     )
+
+
+def covariance_at(
+    conn: duckdb.DuckDBPyConnection,
+    tickers: Sequence[str],
+    as_of: datetime,
+    *,
+    settings: Settings | None = None,
+) -> CovarianceEstimate:
+    """Load adjusted closes known at `as_of` and estimate the covariance (issue #19).
+    Loads the covariance window plus a margin for holidays. A ticker short of
+    COV_MIN_HISTORY_DAYS in the window has little older history, so its EWMA
+    volatility loses almost nothing from the cut."""
+    s = settings or get_settings()
+    p = CovarianceParams.from_settings(s)
+    end = as_of.astimezone(MARKET_TZ).date()
+    start = end - timedelta(days=int(max(p.window_days, 252) * 7 / 5) + 30)
+    bars = get_prices(conn, list(tickers), start, end, as_of, adjusted=True)
+    frame = pd.DataFrame(
+        [(b.ticker, b.date, float(b.close)) for b in bars], columns=["ticker", "date", "close"]
+    )
+    if frame.empty:
+        prices = pd.DataFrame(columns=list(tickers), dtype=float)
+    else:
+        prices = frame.pivot(index="date", columns="ticker", values="close").sort_index()
+    return covariance(prices, as_of, p, tickers=list(tickers))
