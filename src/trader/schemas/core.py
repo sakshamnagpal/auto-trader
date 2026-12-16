@@ -341,6 +341,54 @@ class MarketContext(Contract):
             raise KeyError(f"no market context for {ticker}") from None
 
 
+class CovarianceEstimate(Contract):
+    """Annualised return covariance for portfolio construction (design 11.1, issue
+    #19). `matrix[i][j]` pairs `tickers[i]` and `tickers[j]`. Tickers in `fallback`
+    had too little history for Ledoit-Wolf and use their EWMA volatility with
+    `average_correlation`; `excluded` had too little for any estimate."""
+
+    as_of: AwareDatetime
+    tickers: tuple[Ticker, ...]
+    matrix: tuple[tuple[float, ...], ...]
+    vols: tuple[float, ...]
+    shrinkage: float | None = Field(default=None, ge=0, le=1)
+    average_correlation: float = Field(ge=-1, le=1)
+    fallback: tuple[Ticker, ...] = ()
+    excluded: tuple[Ticker, ...] = ()
+    window_days: int = Field(gt=0)
+    repaired: bool = False
+
+    @model_validator(mode="after")
+    def _square_and_symmetric(self) -> CovarianceEstimate:
+        n = len(self.tickers)
+        if len(set(self.tickers)) != n:
+            raise ValueError("tickers must be unique")
+        if len(self.vols) != n or len(self.matrix) != n or any(len(r) != n for r in self.matrix):
+            raise ValueError("matrix and vols must match tickers")
+        for i in range(n):
+            for j in range(i):
+                a, b = self.matrix[i][j], self.matrix[j][i]
+                if abs(a - b) > 1e-12 * max(1.0, abs(a), abs(b)):
+                    raise ValueError("matrix must be symmetric")
+        return self
+
+    def index(self, ticker: str) -> int:
+        try:
+            return self.tickers.index(ticker)
+        except ValueError:
+            raise KeyError(f"no covariance for {ticker}") from None
+
+    def cov(self, a: str, b: str) -> float:
+        return self.matrix[self.index(a)][self.index(b)]
+
+    def portfolio_vol(self, weights: dict[str, Decimal] | dict[str, float]) -> float:
+        """Annualised volatility sqrt(w' Sigma w) of `weights` (fractions of equity).
+        Raises KeyError for a ticker with no estimate."""
+        items = [(self.index(t), float(w)) for t, w in weights.items() if w != 0]
+        var = sum(wi * wj * self.matrix[i][j] for i, wi in items for j, wj in items)
+        return float(max(var, 0.0) ** 0.5)
+
+
 class CostBreakdown(Contract):
     """Estimated trading cost of one order in A$ (design section 5, issue #13)."""
 

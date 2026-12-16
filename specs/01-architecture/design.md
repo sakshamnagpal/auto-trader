@@ -71,6 +71,7 @@ Implemented in `src/trader/schemas/core.py`. Rows marked [A1] are proposed and n
 | `AlphaScore` **[A1]** | `ticker`, `as_of`, `score`, `contributions` (feature name to weighted z-score), `signal_ids`, `model_version` | Alpha model | Constructor, Portfolio Manager, dashboard |
 | `TargetWeight` **[A1]** | `ticker`, `weight` (Decimal), `alpha_score`, `vol_forecast` | Constructor | Constructor, dashboard |
 | `TargetPortfolio` **[A1]** | `as_of`, `weights`, `gross_exposure`, `vol_target`, `forecast_vol`, `rebalance_kind` (`scheduled` or `event`), `constructor_version` | Constructor | Portfolio Manager, dashboard, backtest |
+| `CovarianceEstimate` **[A1]** | `as_of`, `tickers`, `matrix` (annualised), `vols`, `shrinkage`, `average_correlation`, `fallback`, `excluded`, `window_days`, `repaired`; `portfolio_vol(weights)` | Signals (`trader.signals.covariance`) | Constructor |
 | `MarketContext` **[A1]** | `as_of`, per ticker: `last_close`, `adv_20d`, `sector` | Data layer | Constructor, Risk Engine |
 | `OrderProposal` **[A1]** | `proposal_id`, `ticker`, `side`, `quantity`, `limit_price`, `confidence` (optional; not used for sizing), `rationale`, `signal_ids`, `target_weight` (new) | Constructor, then the PM-decision step | Risk Reviewer, Risk Engine |
 | `PMDecision` **[A1]** | `proposal_id`, `action` (`keep`, `reduce`, `drop`), `scale` (0 to 1), `rationale`, `signal_ids` | Portfolio Manager | PM-decision step |
@@ -340,6 +341,12 @@ Implementation (issue #21): `uv run trader-signal-report` (`trader.backtest.sign
    - `sigma_p = sqrt(w' Sigma w)`, where `Sigma` is the Ledoit-Wolf shrunk covariance of 252 daily returns (shrinkage target: constant correlation).
    - Scale all weights by `g = min(1, vol_target / sigma_p)`.
    - Tickers with under 126 days of history use their volatility forecast and the average pairwise correlation.
+   - Implementation (`trader.signals.covariance`, issue #19; loader `trader.signals.inputs.covariance_at`):
+     - Pure, on adjusted closes truncated to `as_of`. It returns a `CovarianceEstimate` (annualised), whose `portfolio_vol(weights)` gives `sigma_p`.
+     - Full set: tickers with at least `COV_MIN_HISTORY_DAYS` (126) returns among the last `COV_WINDOW_DAYS` (252), and non-zero variance. A missing return is set to the ticker's mean. Estimated with Ledoit-Wolf constant-correlation shrinkage, following the authors' `covCor`; the intensity is clipped to [0, 1].
+     - Fallback set: tickers with at least `COV_MIN_VOL_DAYS` (20) returns use an EWMA volatility with the `vol_fcst` lambda and clip, and the target's average correlation (`COV_DEFAULT_CORRELATION`, 0.3, if fewer than 2 tickers have full history).
+     - Tickers with fewer returns are `excluded`, and the constructor cannot size them.
+     - Negative eigenvalues are clipped to 0 and the estimate is marked `repaired`.
 6. **Liquidity:** reduce any weight whose trade would exceed the liquidity cap.
 7. **Trades:** `dw_i = w_i - w_current_i`. Skip if `|dw_i|` is below the no-trade band, unless the target is zero (full exit). Skip if the notional is below the minimum order value.
 8. **Cash:** sells first. Buys are funded only from settled cash; ASX settlement is T+2. If cash is short, fill buys in alpha order.

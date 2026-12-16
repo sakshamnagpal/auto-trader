@@ -106,6 +106,11 @@ class Settings(BaseSettings):
     signal_winsor_pct: float = Field(default=0.01, ge=0, lt=0.5)
     signal_min_sector_peers: int = Field(default=5, ge=1)
     signal_min_coverage: float = Field(default=0.9, gt=0, le=1)
+    # Covariance (issue #19; design 11.1): Ledoit-Wolf, constant-correlation target
+    cov_window_days: int = Field(default=252, gt=1)
+    cov_min_history_days: int = Field(default=126, gt=1)
+    cov_min_vol_days: int = Field(default=20, gt=1)
+    cov_default_correlation: float = Field(default=0.3, ge=-1, le=1)
     market_proxy_ticker: str = Field(default="STW", pattern=r"^[A-Z0-9.]+$")
 
     # Signal research report and gate (issue #21; FR-EVAL-5, FR-SIG-8; design 10.5, 12.1)
