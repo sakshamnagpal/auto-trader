@@ -323,6 +323,7 @@ def test_report_end_to_end(conn: duckdb.DuckDBPyConnection, tmp_path: Path) -> N
         "gates.csv",
     }
     md = (tmp_path / "out" / "report.md").read_text()
+    assert any("ADR 0010" in c and "upper bounds" in c for c in report.caveats)
     assert "## Gate (FR-SIG-8)" in md and "`rev_5d`" in md and "Rank IC by sector" in md
     assert "—" not in md
     summary = json.loads((tmp_path / "out" / "summary.json").read_text())

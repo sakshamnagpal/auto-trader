@@ -340,7 +340,9 @@ def run_signal_report(
         "where design 10.1 says so.",
         "Forward returns run from the next open to the close h trading days on, from "
         "adjusted prices. The universe is rebuilt from stored prices only, so tickers "
-        "that were never loaded are missing (survivorship bias).",
+        "that were never loaded are missing (survivorship bias, ADR 0010). It distorts "
+        "ICs in a direction that depends on the signal, and gate backtest returns are "
+        "upper bounds.",
         "Gate backtests apply the default cost model and no risk engine.",
     ]
     if backfilled:

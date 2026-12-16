@@ -440,7 +440,8 @@ def test_delisting_not_yet_published_is_not_used(conn: duckdb.DuckDBPyConnection
 
 def test_survivorship_caveat_is_reported(conn: duckdb.DuckDBPyConnection) -> None:
     result = run(conn, Scripted())
-    assert any(c.startswith("Survivorship bias") for c in result.caveats)
+    (survivorship,) = [c for c in result.caveats if c.startswith("Survivorship bias")]
+    assert "upper bounds" in survivorship and "ADR 0010" in survivorship
 
 
 # ---------------------------------------------------------------- metrics, registry

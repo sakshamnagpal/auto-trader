@@ -86,7 +86,7 @@ A free stack that is honest about its bias:
 4. **Announcements:** the Markit Digital endpoint, throttled, behind the `AnnouncementSource` protocol. Start collecting as soon as M1-4 lands.
 5. **News:** none in v1.
 6. **Benchmark:** ETF proxy.
-7. **Upgrade trigger:** if the M2 baseline research looks worth trusting, buy one paid source with delisted stocks and membership history (Norgate, or EODHD paid plus the proxy universe) before M6.
+7. **Upgrade trigger:** if the M2 baseline research looks worth trusting, buy one paid source with delisted stocks and membership history (Norgate, or EODHD paid plus the proxy universe) before M6. *Withdrawn by ADR 0010: survivorship bias is accepted and no purchase is planned.*
 
 ## Consequences if the recommendation is accepted
 
