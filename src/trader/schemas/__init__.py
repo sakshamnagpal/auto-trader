@@ -1,6 +1,7 @@
 """Shared contracts. See specs/01-architecture/design.md section 3."""
 
 from trader.schemas.core import (
+    AlphaScore,
     Announcement,
     CorrectionTarget,
     CostBreakdown,
@@ -17,6 +18,7 @@ from trader.schemas.core import (
     Order,
     OrderProposal,
     OrderStatus,
+    PMDecision,
     PortfolioSnapshot,
     Position,
     PriceBar,
@@ -33,12 +35,15 @@ from trader.schemas.core import (
     Side,
     SignalGate,
     SplitEvent,
+    TargetPortfolio,
+    TargetWeight,
     TickerMarket,
     TraceEvent,
     Universe,
 )
 
 __all__ = [
+    "AlphaScore",
     "Announcement",
     "CorrectionTarget",
     "CostBreakdown",
@@ -55,6 +60,7 @@ __all__ = [
     "Order",
     "OrderProposal",
     "OrderStatus",
+    "PMDecision",
     "PortfolioSnapshot",
     "Position",
     "PriceBar",
@@ -71,6 +77,8 @@ __all__ = [
     "Side",
     "SignalGate",
     "SplitEvent",
+    "TargetPortfolio",
+    "TargetWeight",
     "TickerMarket",
     "TraceEvent",
     "Universe",

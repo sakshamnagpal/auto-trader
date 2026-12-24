@@ -122,7 +122,6 @@ def orders_for_target_weights(
             side=side,
             quantity=quantity,
             limit_price=limit,
-            confidence=0.5,  # required by the schema; never used for sizing (FR-DEC-9)
             rationale=(
                 f"Target weight {weight:.4f} against current {current_w:.4f} "
                 f"at the close of {ctx.day.isoformat()}."
