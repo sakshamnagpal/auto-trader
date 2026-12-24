@@ -1,7 +1,8 @@
 """Load signal inputs from the store through point-in-time accessors.
 
-This is the only module in `trader.signals` that does I/O. The maths in
-`price_signals`, `standardise` and `compute` is pure.
+This module and `alpha_inputs` are the only ones in `trader.signals` that do I/O.
+The maths in `price_signals`, `standardise`, `compute`, `covariance`, `alpha` and
+`rank` is pure.
 """
 
 from __future__ import annotations

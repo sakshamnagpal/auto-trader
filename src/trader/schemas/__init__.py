@@ -1,6 +1,7 @@
 """Shared contracts. See specs/01-architecture/design.md section 3."""
 
 from trader.schemas.core import (
+    AlphaModelFit,
     AlphaScore,
     Announcement,
     CorrectionTarget,
@@ -43,6 +44,7 @@ from trader.schemas.core import (
 )
 
 __all__ = [
+    "AlphaModelFit",
     "AlphaScore",
     "Announcement",
     "CorrectionTarget",

@@ -42,6 +42,8 @@ RUN_TABLES = {
     "holdout_log": ("log_id",),
     "signal_gates": ("gate_id",),
     "price_corrections": ("correction_id",),
+    "alpha_models": ("version",),
+    "alpha_scores": ("ticker", "as_of", "model_version"),
 }
 TABLES_WITH_PK = DATA_TABLES | RUN_TABLES
 TABLES_WITHOUT_PK = {"fills"}

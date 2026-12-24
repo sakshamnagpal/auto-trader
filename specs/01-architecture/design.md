@@ -43,7 +43,7 @@ Amendment A2 (proposed 2026-12-13) records the owner's decisions, specifies draw
 schemas      <- everything
 config       <- everything
 data         <- signals, agents, backtest, portfolio
-signals      <- agents, graph, backtest      [A1] (signals imports only schemas, config, data)
+signals      <- agents, graph, backtest, research  [A1] (signals imports only schemas, config, data, observability)
 portfolio    <- risk, execution, construction, agents, graph
 construction <- graph, backtest              [A1] (construction imports only schemas, config, portfolio)
 risk         <- graph, execution          (risk imports only schemas, config, portfolio)
@@ -68,6 +68,7 @@ Implemented in `src/trader/schemas/core.py`. The [A1] rows are implemented (issu
 | `QuantSignal` **[A1]** | `signal_id`, `ticker`, `as_of`, `name`, `value`, `source_ids` (new) | Quant service | Feature layer, backtest |
 | `EventSignal` | `signal_id`, `ticker`, `as_of`, `source_ids`, `sentiment`, `materiality`, `category`, `summary`, `model_id` | Announcements Analyst | Feature layer, Portfolio Manager, Risk Reviewer |
 | `FundamentalSignal` **[A1]** | `signal_id`, `ticker`, `as_of`, `thesis`, `stance`, `model_id`, `source_ids` (new) | Fundamentals Analyst | Feature layer, Portfolio Manager |
+| `AlphaModelFit` **[A1]** | `version`, `as_of`, `features`, `weights`, `mean_ic`, `n_obs`, `kappa`, `horizon_days`, `min_obs`, `first_sample`, `last_sample`, `config_hash` | Alpha model | `alpha_models` table, scoring |
 | `AlphaScore` **[A1]** | `ticker`, `as_of`, `score`, `contributions` (feature name to weighted z-score), `signal_ids`, `model_version` | Alpha model | Constructor, Portfolio Manager, dashboard |
 | `TargetWeight` **[A1]** | `ticker`, `weight` (Decimal), `alpha_score`, `vol_forecast` | Constructor | Constructor, dashboard |
 | `TargetPortfolio` **[A1]** | `as_of`, `weights`, `gross_exposure`, `vol_target`, `forecast_vol`, `rebalance_kind` (`scheduled` or `event`), `constructor_version` | Constructor | Portfolio Manager, dashboard, backtest |
@@ -308,6 +309,17 @@ w_f_ic = max(IC_f, 0) / sum over g of max(IC_g, 0)
 - Refit quarterly. Each fit is stored in `alpha_models` with a version, and every `AlphaScore` records the version it used.
 
 The "price-only alpha model" in the ablation uses only the price-based features that pass the signal gate.
+
+Implementation (issue #22; decisions agreed on the issue):
+
+- `trader.signals.alpha` is pure: `fit_alpha`, `score_alpha`, `refit_due`. `trader.signals.alpha_inputs` loads data and runs `AlphaModel` walk-forward. Fits are stored in `alpha_models` and scores in `alpha_scores` (migration 0007, `trader.data.alpha_models`).
+- **Features** are `ALPHA_FEATURES` (default `resid_mom_12_1,low_vol`, the signals that passed the 2026-12-16 gate). Live runs (`require_gate=True`) also drop any feature whose gate in force at the fit time has not passed. Backtests use the configured set, because the gate was evaluated after the history it covers. Reports must disclose that the feature set was chosen on the same window.
+- **IC observations** are taken on the first trading day of each month, from the first month with a full residual-momentum window. Each one is the rank IC of the feature's z-scores against the return from the next open to the close `ALPHA_IC_HORIZON_DAYS` (21) trading days on.
+- **Embargo:** a fit at `t` uses only observations whose exit date is before `t`'s date.
+- **Minimum history:** a feature needs `ALPHA_MIN_IC_OBS` (36) observations, or it has no IC and weight 0. With no such feature, no fit is made and no `AlphaScore`s are produced, so the constructor holds cash. With the history loaded, the first fit is about 2018-01.
+- **No positive IC:** every weight is 0, and the fit is still stored.
+- **Refits** happen on the first decision date on or after the first of each month in `ALPHA_REFIT_MONTHS` (1, 4, 7, 10), and on the first decision date of a run.
+- **Model version:** `alpha-<date>-<hash>`, derived from the fit's content. Every `AlphaScore` records the version and its contributions `w_f * z`, which sum to the score.
 
 ### 10.5 Signal gate (FR-SIG-8)
 

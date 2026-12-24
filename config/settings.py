@@ -22,9 +22,10 @@ from pydantic import (
     StrictBool,
     StrictInt,
     ValidationError,
+    field_validator,
     model_validator,
 )
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 CONFIG_DIR = Path(__file__).resolve().parent
 DEFAULT_LIMITS_PATH = CONFIG_DIR / "limits.yaml"
@@ -121,6 +122,14 @@ class Settings(BaseSettings):
     signal_gate_min_tstat: float = Field(default=2.0, gt=0)
     signal_gate_top_n: int = Field(default=12, gt=0)
 
+    # Alpha model (issue #22; FR-SIG-7, design 10.4). ALPHA_FEATURES are signal names
+    # whose z-scores are combined; live runs also require a passed gate (design 10.5).
+    alpha_features: Annotated[tuple[str, ...], NoDecode] = ("resid_mom_12_1", "low_vol")
+    alpha_kappa: float = Field(default=0.5, ge=0, le=1)
+    alpha_min_ic_obs: int = Field(default=36, gt=0)
+    alpha_ic_horizon_days: int = Field(default=21, gt=0)
+    alpha_refit_months: Annotated[tuple[int, ...], NoDecode] = (1, 4, 7, 10)
+
     # Transaction cost model (issue #13). Brokerage: IBKR fixed ASX pricing, ex GST.
     cost_brokerage_pct: Decimal = Field(default=Decimal("0.0008"), ge=0)
     cost_brokerage_min_aud: Decimal = Field(default=Decimal("6.00"), ge=0)
@@ -163,6 +172,27 @@ class Settings(BaseSettings):
 
     # Ops
     github_token: SecretStr | None = None
+
+    @field_validator("alpha_features", "alpha_refit_months", mode="before")
+    @classmethod
+    def _split_csv(cls, value: object) -> object:
+        if isinstance(value, str):
+            return tuple(part.strip() for part in value.split(",") if part.strip())
+        return value
+
+    @field_validator("alpha_features")
+    @classmethod
+    def _features_valid(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        if not value or len(set(value)) != len(value):
+            raise ValueError("ALPHA_FEATURES must list at least one signal, without repeats")
+        return value
+
+    @field_validator("alpha_refit_months")
+    @classmethod
+    def _months_valid(cls, value: tuple[int, ...]) -> tuple[int, ...]:
+        if not value or any(not 1 <= m <= 12 for m in value) or len(set(value)) != len(value):
+            raise ValueError("ALPHA_REFIT_MONTHS must be distinct months 1 to 12")
+        return tuple(sorted(value))
 
     @model_validator(mode="after")
     def _live_needs_confirmation(self) -> Settings:
