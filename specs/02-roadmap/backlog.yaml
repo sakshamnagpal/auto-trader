@@ -341,7 +341,7 @@ issues:
     title: "Baseline strategy and walk-forward report"
     milestone: "M2 Quant baseline"
     labels: ["agent-ready", "type:feature", "area:backtest"]
-    depends_on: ["M2-3", "M2-9", "M2-10"]
+    depends_on: ["M2-3", "M2-9", "M2-10", "M2-12", "M2-13", "M2-14", "M2-15"]
     body: |
       Two baselines (design section 12.7): the naive baseline (raw 12-1 momentum, top 15, equal weight, monthly rebalance) and the price-only alpha model through the portfolio constructor. Walk-forward with a held-out final 12 months that is not used for tuning. Needs M2-9 and M2-10 for the second baseline.
 
@@ -401,3 +401,204 @@ issues:
       - [ ] Paper mode records the would-be stage path, with a simulated reset on the first ready day
       - [ ] Re-entry values in `config/limits.yaml` are named in this issue's PR (CLAUDE.md rule 3); property tests that readiness never resets a halt and that stages never exceed 1.0
 
+  - key: M2-15
+    title: "Review 13 suspect corporate-action events in the research universe"
+    milestone: "M2 Quant baseline"
+    labels: ["needs-human", "type:chore", "area:data"]
+    depends_on: ["M2-11"]
+    body: |
+      The 2026-12-16 data audit has 17 high-severity corporate-action findings on stocks that were in the point-in-time universe (membership checked at the start of each quarter). They cover 13 events. No corrections are recorded yet, and #15 should not run on unreviewed data.
+
+      | Ticker | Date | Recorded ratio | Raw move | Zero-volume bar next to it |
+      | --- | --- | --- | --- | --- |
+      | A1N | 2016-06-20 | 0.142857 | +677.8% | no |
+      | AVH | 2020-06-24 | 0.050000 | +1766.7% | no |
+      | EHL | 2018-11-19 | 0.100000 | +781.4% | yes |
+      | GWA | 2015-06-03 | 0.910000 | +1.9% | no |
+      | HLI | 2016-05-24 | 0.855500 | +2.6% | no |
+      | IAG | 2018-10-31 | 0.976000 | not flagged | yes |
+      | ORA | 2020-06-23 | 0.800000 | +14.9% | yes |
+      | PDN | 2024-04-11 | 0.100000 | +802.6% | yes |
+      | QAN | 2015-10-27 | 0.939000 | +0.3% | no |
+      | SUN | 2019-09-30 | 0.971000 | not flagged | yes |
+      | SUN | 2025-02-17 | 0.851100 | -5.3% | yes |
+      | VEA | 2020-10-08 | 0.840000 | not flagged | yes |
+      | WPR | 2021-11-09 | 0.938200 | not flagged | yes |
+
+      A flag is not proof of an error. A1N, AVH, EHL and PDN are share consolidations, and their moves are within about 12% of what the ratio implies, so they may be real price moves.
+
+      **Acceptance criteria**
+      - [ ] Each event is checked against a primary source (ASX announcement or company notice), with the source noted here
+      - [ ] Each event is marked correct as stored, or gets a row in `price_corrections` with a reason
+      - [ ] The 294 `adjusted_move` findings in the universe are sampled, and any pattern of vendor errors is listed here
+      - [ ] The audit is run again and the remaining findings are explained
+
+  - key: M2-12
+    title: "Signal gate: require positive alpha and a positive IC in both halves"
+    milestone: "M2 Quant baseline"
+    labels: ["agent-ready", "type:feature", "area:signals"]
+    depends_on: ["M2-8", "M2-15"]
+    body: |
+      Implement ADR 0011 (FR-SIG-8 and design section 10.5 as amended by A4).
+
+      **Acceptance criteria**
+      - [ ] `passes_gate` also requires annualised alpha above 0 in the gate backtest, and a mean IC above 0 at the gate horizon in each half of the sample dates; a missing value fails
+      - [ ] Halves are the evaluated sample dates in date order, split at the midpoint, with the extra date in the second half
+      - [ ] `SignalGate` and `signal_gates` (migration) store alpha, its t-statistic and both half-window ICs; existing rows stay readable, with empty values and their original result
+      - [ ] The signal report shows every condition with its own pass or fail, plus the alpha confidence interval
+      - [ ] Tests: each condition fails the gate on its own; odd and even date counts; old rows load
+      - [ ] All four signals are evaluated again on real data, and the new report is committed
+
+  - key: M2-13
+    title: "Traceable research trials: clean commits, data fingerprint and a reproduce command"
+    milestone: "M2 Quant baseline"
+    labels: ["agent-ready", "type:feature", "area:backtest"]
+    depends_on: ["M2-7"]
+    body: |
+      All five trials logged on 2026-12-16 have a commit ending in `-dirty`, and none records which data it used. Their results cannot be tied to exact code and data. Supports FR-EVAL-8.
+
+      **Acceptance criteria**
+      - [ ] Commands that write an official report refuse to run on a dirty work tree or an unknown commit. An explicit exploratory option may run, but it still logs the trial and labels its report as not reproducible
+      - [ ] Each trial stores a fingerprint of the data it can read: prices, corporate actions, corrections, sectors and index membership (migration). The same data gives the same fingerprint, and any changed value changes it
+      - [ ] `uv run trader-reproduce <trial_id>` runs a trial again from its stored config and compares the metrics. It exits non-zero when a metric differs by more than a tolerance held in settings, and says so when the commit or fingerprint differs
+      - [ ] A reproduction run is not counted as a new trial
+      - [ ] Trials logged before this change stay readable and are reported as not reproducible
+      - [ ] Tests cover each rule on synthetic data
+
+  - key: M2-14
+    title: "Count signal gate trials together and store the deflated Sharpe ratio"
+    milestone: "M2 Quant baseline"
+    labels: ["agent-ready", "type:feature", "area:backtest"]
+    depends_on: ["M2-7", "M2-8"]
+    body: |
+      Each gate backtest logs its trial under its own family (`gate:<signal>`), so every signal is judged as if it were the only one tried. The deflated Sharpe ratio is also computed after the trial is saved, so the registry stores it as empty. FR-EVAL-8 and design section 12.4.
+
+      Pooling the four 2026-12-16 trials moves the approximate deflated Sharpe from 0.99 to 0.96 for `low_vol`, and from 0.98 to 0.90 for `resid_mom_12_1`.
+
+      **Acceptance criteria**
+      - [ ] All signal gate backtests share one trial family, and the signal stays in the trial config
+      - [ ] The deflated Sharpe ratio for each signal is computed after every gate backtest in the run is logged, so the order of signals does not matter
+      - [ ] Running an identical config again does not raise the trial count
+      - [ ] The deflated Sharpe ratio and trial count are stored so they can be read back with the trial, and are shown in the signal report
+      - [ ] The deflated Sharpe ratio is reported only; it is not a gate condition (ADR 0011)
+      - [ ] Tests: pooled count, order independence, repeated configs, stored values match the report
+
+  - key: M2-16
+    title: "Read-only skeptic agent for research results"
+    milestone: "M2 Quant baseline"
+    labels: ["agent-ready", "type:feature", "area:infra"]
+    depends_on: ["M2-13"]
+    body: |
+      A development-time reviewer that tries to disprove a research result before a human relies on it. It is not part of the trading system and has no say over orders.
+
+      **Acceptance criteria**
+      - [ ] `.claude/agents/skeptic.md` defines the agent without file-editing tools; the default verdict is reject
+      - [ ] It runs `trader-reproduce` and rejects when the result does not reproduce
+      - [ ] It checks for look-ahead, costs, trial count, benchmark comparison, survivorship disclosure and results that depend on a few names or one period
+      - [ ] Every finding cites a file and line, or a trial id
+      - [ ] Documented in `CLAUDE.md` or the README, including when to use it
+
+  - key: M3-10
+    title: "Data freshness check and approval expiry"
+    milestone: "M3 Risk and execution"
+    labels: ["needs-human", "human-review", "type:feature", "area:risk"]
+    depends_on: []
+    body: |
+      The risk engine design has no check on the age of its market data, and an approved order can wait in the queue forever. An order could be approved days later against an old price. Related: FR-RISK-1, FR-EXE-5, design section 4.
+
+      **Needs an owner decision before implementation**
+      - How old market data may be, in trading days. Proposed: the latest completed session only.
+      - When an approval expires. Proposed: at the open the order was prepared for.
+      - Whether stale data also blocks sells that reduce exposure. Proposed: no, but alert.
+
+      **Acceptance criteria**
+      - [ ] New requirement ids and the design's check list are updated and approved first
+      - [ ] The risk engine rejects orders on stale data with its own reason code; time is passed in, never read from a clock
+      - [ ] An expired approval cannot be submitted; the order needs a new proposal and a new risk verdict
+      - [ ] The risk engine checks the order again at approval time, against current data
+      - [ ] Any new limit in `config/limits.yaml` is named in this issue before the change (CLAUDE.md rule 3)
+      - [ ] Property tests: no order passes on stale data or after expiry
+
+  - key: M3-11
+    title: "Watchdog for missed or stalled runs"
+    milestone: "M3 Risk and execution"
+    labels: ["needs-human", "human-review", "type:feature", "area:execution"]
+    depends_on: []
+    body: |
+      `docs/PROJECT_SCOPE.md` mentions health checks and alerts for IB Gateway, but no requirement covers a run that never starts or stops halfway. The ops agent only arrives in M6. Related: FR-RISK-5, NFR-2.
+
+      **Needs an owner decision before implementation**
+      - How late a run may be before the watchdog acts.
+      - Where alerts go.
+      - Whether it cancels all open orders or only open buys. Proposed: all, as with the kill switch.
+
+      **Acceptance criteria**
+      - [ ] New requirement ids are added and approved first
+      - [ ] Each run records a heartbeat at every stage
+      - [ ] A process separate from the runner detects a missing or stalled run, sends an alert and cancels open orders
+      - [ ] The watchdog can only cancel orders and alert; it has no way to place one
+      - [ ] ASX trading days and holidays are respected, so a closed market raises no alert
+      - [ ] Tests: run never starts, run stalls, broker unreachable during the cancel, healthy run
+
+  - key: M3-12
+    title: "Risk engine: reject sells larger than the holding"
+    milestone: "M3 Risk and execution"
+    labels: ["human-review", "type:feature", "area:risk"]
+    depends_on: []
+    body: |
+      `RiskReasonCode.SHORT_NOT_ALLOWED` exists in the schema but is missing from the ordered check list in design section 4. Sells that reduce exposure also skip the sizing checks, so nothing in the design clearly stops an oversized sell from opening a short. The project is long-only. Build with the M3 risk engine.
+
+      **Acceptance criteria**
+      - [ ] The design's check list includes `SHORT_NOT_ALLOWED` and its position in the order
+      - [ ] A sell is rejected when its quantity, plus open sell orders in the same ticker, is more than the quantity held
+      - [ ] No sell bypasses this check
+      - [ ] Property test: no sequence of approved orders can make a position negative
+
+  - key: M4-1
+    title: "Require a model knowledge cutoff for LLM evaluations"
+    milestone: "M4 Signal agents"
+    labels: ["agent-ready", "type:feature", "area:agents"]
+    depends_on: []
+    body: |
+      FR-EVAL-4 limits LLM-signal evaluation to data after the model's knowledge cutoff. `MODEL_KNOWLEDGE_CUTOFF` exists in settings, but it is empty and nothing reads it.
+
+      **Acceptance criteria**
+      - [ ] The cutoff is stored with each pinned model id, so changing the model cannot leave an old cutoff in place
+      - [ ] LLM-signal evaluations refuse to run when the cutoff is missing
+      - [ ] Results on data up to the cutoff are refused, or marked contaminated where FR-LRN-6 allows it
+      - [ ] Reports state the model id and cutoff, with the source of the cutoff date
+      - [ ] Tests: missing cutoff, a window that spans the cutoff, a model change
+
+  - key: M5-1
+    title: "Daily brief with a 'needs you' list"
+    milestone: "M5 Decision layer"
+    labels: ["agent-ready", "type:feature", "area:agents"]
+    depends_on: []
+    body: |
+      Extends the daily journal (FR-OBS-3) so the operator can see in a minute whether anything needs a decision.
+
+      **Acceptance criteria**
+      - [ ] The brief starts with a 'needs you' list: approvals waiting, reconciliation mismatches, halts, failed or missed runs and data-quality failures. It says so clearly when the list is empty
+      - [ ] The list is built by deterministic code from stored records; the LLM writes only the commentary
+      - [ ] It then shows positions, P&L against the benchmark, orders, vetoes and rejections, and LLM cost
+      - [ ] It is still produced, without commentary, when the LLM call fails
+      - [ ] Tests cover each 'needs you' item and the empty case
+
+  - key: M6-1
+    title: "Champion and challenger rule for changes to the alpha model"
+    milestone: "M6 Autonomous run"
+    labels: ["needs-human", "type:spec", "area:signals"]
+    depends_on: []
+    body: |
+      The learning loop (FR-LRN-5 to 7) judges a new signal on its own. It does not ask whether the signal improves the model already in use, or require more paper trading after a change. ADR 0006, design section 13.
+
+      **Needs an owner decision, recorded in an ADR**
+      - How much better the challenger must be, measured on active return against the current model after costs.
+      - How much deeper its worst drawdown may be. The reviewed blueprint used 1.2 times the current model's.
+      - How long a promoted model must trade on paper before it counts as established.
+      - The t-statistic threshold for learning-loop hypotheses, left open by ADR 0011. Proposed: the larger of 3 and a bar that rises with the number of trials.
+
+      **Acceptance criteria**
+      - [ ] ADR accepted, with FR-LRN and design section 13 updated
+      - [ ] Follow-up implementation issue created
+      - [ ] Human approval is still required for every promotion (FR-LRN-7)

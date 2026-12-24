@@ -46,7 +46,7 @@ Amendment A3 (owner decision, drawdown event recording and staged re-entry, 2026
 - **FR-SIG-5** **[A1]** Every signal used by the alpha model SHALL be standardised as a cross-sectional z-score over the universe on that date, winsorised at plus or minus 3, and sector-neutralised where its definition says so.
 - **FR-SIG-6** **[A1]** THE SYSTEM SHALL convert LLM outputs into numeric features with a deterministic, versioned mapping whose parameters live in settings. LLM output SHALL NOT reach the alpha model except through this mapping.
 - **FR-SIG-7** **[A1]** THE SYSTEM SHALL combine features into one alpha score per ticker per day with a deterministic linear model. Its weights SHALL be estimated only from data available before the estimation date, SHALL be shrunk toward equal weights, SHALL be zero for features with non-positive information coefficient, and SHALL be recorded with a model version on every score.
-- **FR-SIG-8** **[A1]** A signal SHALL enter the alpha model only after it passes the signal gate: rank information coefficient at its target horizon with a Newey-West t-statistic of 2 or more on the research window, and a positive net-of-cost return in a standalone backtest. The owner may override the gate with a decision recorded in an ADR. Signals that fail the gate are still computed and reported.
+- **FR-SIG-8** **[A1, A4]** A signal SHALL enter the alpha model only after it passes the signal gate on the research window: rank information coefficient at its target horizon with a Newey-West t-statistic of 2 or more; a positive mean information coefficient in each half of the window; and, in a standalone backtest after costs, a positive net return and a positive annualised alpha against the benchmark. The owner may override the gate with a decision recorded in an ADR. Signals that fail the gate are still computed and reported.
 - **FR-SIG-9** **[A1]** WHERE point-in-time fundamentals data is available from the chosen source, THE SYSTEM SHALL compute a quality signal (profitability and leverage) and submit it to the signal gate.
 
 ### Decision (FR-DEC)
@@ -183,3 +183,11 @@ The owner asked that every halt be recorded, and that after a market-driven fall
 | FR-RISK-11 | New: staged re-entry through the normal constructor after a human reset (0.5, 0.75, 1.0 of the volatility target) |
 
 FR-RISK-4 is unchanged: only a human resets a halt. `config/limits.yaml` is not changed; the M3 risk engine issue must name the re-entry values.
+
+### A4: stricter signal gate (2026-12-24)
+
+The old gate accepted any positive net return, which a rising market can supply without skill. Details and alternatives: ADR 0011.
+
+| Id | Change |
+| --- | --- |
+| FR-SIG-8 | Added two conditions: positive alpha against the benchmark after costs, and a positive mean information coefficient in each half of the research window |
