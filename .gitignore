@@ -16,3 +16,4 @@ checkpoints/
 *.duckdb
 *.duckdb.wal
 .DS_Store
+docs/hedge-fund-inputs/*
