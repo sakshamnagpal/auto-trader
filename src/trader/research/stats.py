@@ -17,6 +17,9 @@ import random
 from collections.abc import Callable, Sequence
 from statistics import NormalDist
 
+# Re-exported; the implementation lives in trader.signals.rank (design section 2).
+from trader.signals.rank import spearman as spearman
+
 EULER_GAMMA = 0.5772156649015329
 _N = NormalDist()
 
@@ -224,35 +227,3 @@ def newey_west_tstat(series: Sequence[float], lags: int) -> float | None:
     if lrv <= 0:
         return None
     return mean / math.sqrt(lrv / n)
-
-
-def _ranks(values: Sequence[float]) -> list[float]:
-    """1-based ranks, ties given their average rank."""
-    order = sorted(range(len(values)), key=lambda i: values[i])
-    ranks = [0.0] * len(values)
-    i = 0
-    while i < len(order):
-        j = i
-        while j + 1 < len(order) and values[order[j + 1]] == values[order[i]]:
-            j += 1
-        for k in range(i, j + 1):
-            ranks[order[k]] = (i + j) / 2 + 1
-        i = j + 1
-    return ranks
-
-
-def spearman(x: Sequence[float], y: Sequence[float]) -> float | None:
-    """Spearman rank correlation (Pearson on average ranks). None if either side is
-    constant or there are fewer than 2 pairs."""
-    if len(x) != len(y):
-        raise ValueError("x and y differ in length")
-    if len(x) < 2:
-        return None
-    rx, ry = _ranks(x), _ranks(y)
-    mx, my = sum(rx) / len(rx), sum(ry) / len(ry)
-    sxy = sum((a - mx) * (b - my) for a, b in zip(rx, ry, strict=True))
-    sxx = sum((a - mx) ** 2 for a in rx)
-    syy = sum((b - my) ** 2 for b in ry)
-    if sxx == 0 or syy == 0:
-        return None
-    return sxy / math.sqrt(sxx * syy)

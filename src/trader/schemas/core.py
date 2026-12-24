@@ -323,6 +323,49 @@ class AlphaScore(Contract):
         return self
 
 
+class AlphaModelFit(Contract):
+    """One fit of the alpha model at `as_of` (design 10.4, issue #22).
+
+    `features` are the signals considered. A feature's `mean_ic` is its mean rank IC
+    at `horizon_days` over `n_obs` monthly observations whose return windows ended
+    before `as_of` (the embargo); it is None with fewer than `min_obs`, and then the
+    feature gets weight 0. Weights are IC-weighted, shrunk toward equal by `kappa`,
+    and 0 for a non-positive IC, so they sum to 1, or to 0 when no feature has a
+    positive IC. `version` identifies the fit and goes on every `AlphaScore`.
+    """
+
+    version: str = Field(min_length=1)
+    as_of: AwareDatetime
+    features: tuple[str, ...] = Field(min_length=1)
+    weights: dict[str, float]
+    mean_ic: dict[str, float | None]
+    n_obs: dict[str, int]
+    kappa: float = Field(ge=0, le=1)
+    horizon_days: int = Field(gt=0)
+    min_obs: int = Field(gt=0)
+    first_sample: CalendarDate | None = None
+    last_sample: CalendarDate | None = None
+    config_hash: str
+
+    @model_validator(mode="after")
+    def _consistent(self) -> AlphaModelFit:
+        keys = set(self.features)
+        if len(keys) != len(self.features):
+            raise ValueError("features must be unique")
+        if set(self.weights) != keys or set(self.mean_ic) != keys or set(self.n_obs) != keys:
+            raise ValueError("weights, mean_ic and n_obs must cover exactly the features")
+        if any(w < 0 for w in self.weights.values()) or any(n < 0 for n in self.n_obs.values()):
+            raise ValueError("weights and n_obs must be non-negative")
+        total = math.fsum(self.weights.values())
+        if not (math.isclose(total, 1.0, rel_tol=1e-9) or total == 0):
+            raise ValueError(f"weights sum to {total}, not 1 or 0")
+        return self
+
+    def active(self) -> tuple[str, ...]:
+        """Features with a positive weight."""
+        return tuple(f for f in self.features if self.weights[f] > 0)
+
+
 # ---------------------------------------------------------------- decisions
 
 
