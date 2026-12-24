@@ -61,7 +61,7 @@ Forbidden (CI-enforced):
 
 ## 3. Core contracts
 
-Implemented in `src/trader/schemas/core.py`. Rows marked [A1] are proposed and not yet implemented. Summary:
+Implemented in `src/trader/schemas/core.py`. The [A1] rows are implemented (issue #18); rows marked [A2] or [A3] are proposed and not yet implemented. Summary:
 
 | Model | Key fields | Produced by | Consumed by |
 | --- | --- | --- | --- |
@@ -88,7 +88,7 @@ Implemented in `src/trader/schemas/core.py`. Rows marked [A1] are proposed and n
 | `RiskEvent` **[A3]** | `event_id`, `at`, `mode`, `shadow`, `kind` (`derisk_on`, `derisk_off`, `halt_absolute`, `halt_relative`, `reentry_ready`, `reentry_lost`, `reset`, `reset_override`, `reentry_stage`), `abs_drawdown`, `rel_drawdown`, `thresholds`, `actor`, `reason`, `detail` | Portfolio | Dashboard, alerts, audit |
 | `RunState` **[A1]** | all of the above plus `run_id`, `as_of`, `mode`, `traces`, `cost_aud`; new: `market_context`, `alpha_scores`, `target_portfolio`, `candidates`, `pm_decisions` | Graph | All nodes |
 
-Money fields and portfolio weights use `Decimal`. Datetimes are timezone-aware. Signal and alpha values are floats.
+Money fields and portfolio weights use `Decimal`. Datetimes are timezone-aware. Signal and alpha values are floats. `PMDecision.scale` is a `Decimal` in [0, 1], and `drop` requires scale 0. `AlphaScore.contributions` must sum to `score`, and `TargetPortfolio.gross_exposure` must equal the sum of its weights and is at most 1. `OrderProposal.target_weight` is optional (unset for orders that do not come from the constructor).
 
 ## 4. Risk engine
 

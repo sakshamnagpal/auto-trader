@@ -7,6 +7,7 @@ Change this file first, then the nodes that use it (ADR 0002).
 
 from __future__ import annotations
 
+import math
 from datetime import date, datetime
 from decimal import Decimal
 from enum import StrEnum
@@ -290,12 +291,36 @@ class EventSignal(Contract):
 
 
 class FundamentalSignal(Contract):
+    """Output of the Fundamentals Analyst. `source_ids` cite the documents used
+    (FR-SIG-4)."""
+
     signal_id: str
     ticker: Ticker
     as_of: AwareDatetime
     stance: Literal["positive", "neutral", "negative"]
     thesis: str = Field(max_length=1200)
     model_id: str
+    source_ids: tuple[str, ...] = Field(min_length=1)
+
+
+class AlphaScore(Contract):
+    """One ticker's alpha at `as_of` (design 10.4, FR-SIG-7). `contributions` maps
+    each feature to its weighted z-score `w_f * z_i,f`, so they sum to `score`.
+    `model_version` is the `alpha_models` fit used."""
+
+    ticker: Ticker
+    as_of: AwareDatetime
+    score: float
+    contributions: dict[str, float]
+    signal_ids: tuple[str, ...] = Field(min_length=1)
+    model_version: str = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _contributions_sum_to_score(self) -> AlphaScore:
+        total = math.fsum(self.contributions.values())
+        if not math.isclose(total, self.score, rel_tol=1e-9, abs_tol=1e-12):
+            raise ValueError(f"contributions sum to {total}, not score {self.score}")
+        return self
 
 
 # ---------------------------------------------------------------- decisions
@@ -307,7 +332,10 @@ class Side(StrEnum):
 
 
 class OrderProposal(Contract):
-    """Output of the Portfolio Manager. Never executable on its own."""
+    """A candidate order from the Portfolio Constructor, possibly scaled by the
+    PM-decision step. Never executable on its own: it must pass the risk engine.
+    `confidence` is optional and never used for sizing (FR-DEC-9). `target_weight`
+    is the constructor's target weight for the ticker, as a fraction of equity."""
 
     proposal_id: str
     ticker: Ticker
@@ -315,9 +343,61 @@ class OrderProposal(Contract):
     quantity: int = Field(gt=0)
     order_type: Literal["LIMIT"] = "LIMIT"
     limit_price: Decimal = Field(gt=0)
-    confidence: float = Field(ge=0.0, le=1.0)
+    confidence: float | None = Field(default=None, ge=0.0, le=1.0)
     rationale: str = Field(min_length=20, max_length=2000)
     signal_ids: tuple[str, ...] = Field(min_length=1)
+    target_weight: Decimal | None = Field(default=None, ge=0, le=1)
+
+
+class PMDecision(Contract):
+    """The Portfolio Manager's verdict on one candidate buy (FR-DEC-1). It can only
+    keep, reduce or drop: the final quantity is `floor(quantity * scale)`, and
+    `drop` means scale 0 (design section 6)."""
+
+    proposal_id: str = Field(min_length=1)
+    action: Literal["keep", "reduce", "drop"]
+    scale: Decimal = Field(ge=0, le=1)
+    rationale: str = Field(min_length=1, max_length=2000)
+    signal_ids: tuple[str, ...] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _drop_means_zero(self) -> PMDecision:
+        if self.action == "drop" and self.scale != 0:
+            raise ValueError("drop implies scale 0")
+        return self
+
+
+class TargetWeight(Contract):
+    """One ticker's target weight, as a fraction of equity (design section 11)."""
+
+    ticker: Ticker
+    weight: Decimal = Field(ge=0, le=1)
+    alpha_score: float
+    vol_forecast: float = Field(gt=0)
+
+
+class TargetPortfolio(Contract):
+    """The constructor's target at `as_of` (design section 11, FR-DEC-5 and 6).
+    `gross_exposure` is the sum of the weights and never exceeds 1. `forecast_vol`
+    is the annualised forecast volatility of the scaled weights."""
+
+    as_of: AwareDatetime
+    weights: tuple[TargetWeight, ...]
+    gross_exposure: Decimal = Field(ge=0, le=1)
+    vol_target: float = Field(gt=0)
+    forecast_vol: float = Field(ge=0)
+    rebalance_kind: Literal["scheduled", "event"]
+    constructor_version: str = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _consistent(self) -> TargetPortfolio:
+        tickers = [w.ticker for w in self.weights]
+        if len(set(tickers)) != len(tickers):
+            raise ValueError("weights must have unique tickers")
+        total = sum((w.weight for w in self.weights), Decimal(0))
+        if total != self.gross_exposure:
+            raise ValueError(f"weights sum to {total}, not gross_exposure {self.gross_exposure}")
+        return self
 
 
 class TickerMarket(Contract):
@@ -513,6 +593,11 @@ class RunState(BaseModel):
     event_signals: tuple[EventSignal, ...] = ()
     fundamental_signals: tuple[FundamentalSignal, ...] = ()
     portfolio: PortfolioSnapshot | None = None
+    market_context: MarketContext | None = None
+    alpha_scores: tuple[AlphaScore, ...] = ()
+    target_portfolio: TargetPortfolio | None = None
+    candidates: tuple[OrderProposal, ...] = ()
+    pm_decisions: tuple[PMDecision, ...] = ()
     proposals: tuple[OrderProposal, ...] = ()
     reviews: tuple[Review, ...] = ()
     verdicts: tuple[RiskVerdict, ...] = ()
