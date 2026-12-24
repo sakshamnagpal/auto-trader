@@ -45,7 +45,7 @@ config       <- everything
 data         <- signals, agents, backtest, portfolio
 signals      <- agents, graph, backtest, research  [A1] (signals imports only schemas, config, data, observability)
 portfolio    <- risk, execution, construction, agents, graph
-construction <- graph, backtest              [A1] (construction imports only schemas, config, portfolio)
+construction <- graph, backtest              [A1] (construction imports only schemas, config, portfolio, fills)
 risk         <- graph, execution          (risk imports only schemas, config, portfolio)
 execution    <- graph                      (execution imports only schemas, config, portfolio, risk)
 learning     <- graph, backtest              [A2] (learning imports only schemas, config, data, signals)
@@ -375,7 +375,21 @@ Only tickers with a new medium or high materiality event signal, and exits, are 
 - An unheld ticker whose alpha now ranks in the top `N` is bought to its inverse-volatility weight at the current scale `g`, subject to the caps and available cash.
 - Other weights are not touched.
 
-### 11.3 Later (not v1)
+### 11.3 Implementation (issue #23)
+
+`trader.construction.construct(inputs, params, limits, kind=...)` is pure and returns a `ConstructionResult`: the `TargetPortfolio`, the candidate proposals (each carrying `target_weight`), and `deferred`, which maps each ticker whose trade was cut short to the reason. Decisions agreed on #23:
+
+- **Order cap.** At most `CONSTRUCT_MAX_ORDERS` (9) proposals per run, one below `max_orders_per_day`. Sells come first (full exits, then trims), then buys in alpha order. Deferred tickers are passed back as `pending` on the next run, which trades them towards the prior target even between scheduled rebalances. This carry-over is the only exception to "event days touch only event tickers and exits". A first build into 12 names takes two days.
+- **Rank buffer.** A holding is kept only with positive alpha and a rank within `CONSTRUCT_RANK_BUFFER x N`.
+- **Liquidity cap.** It applies to every trade, full exits included, so a large exit spans several days.
+- **Buy guards.** Buys are limited by settled cash, by the name and sector caps after the trade (valued at the limit price), and by `max_open_positions`. This keeps every proposal inside the risk limits even when holdings have drifted.
+- **Startup check.** Each cap must sit strictly below its risk limit, or construction raises `ConstructionConfigError` (FR-DEC-8).
+- **Inputs.** Settled cash, event tickers, the prior target and pending tickers are arguments. A ticker without a covariance estimate is not eligible.
+- **Event days.** An event-day entry is sized at the current scale, read as the prior target's gross exposure. A holding without a volatility forecast is left out of an event-day `TargetPortfolio` and is not traded.
+- **Unknown sectors.** Tickers with no sector are grouped as one sector, `UNKNOWN`, for the caps.
+- **Not yet covered.** Drawdown de-risking (FR-DEC-11) is not implemented. Buys spend settled cash up to the notional at the limit price, with no allowance for brokerage.
+
+### 11.4 Later (not v1)
 
 Mean-variance optimisation with an explicit turnover penalty and a factor risk model, once the baseline evidence justifies the added complexity.
 

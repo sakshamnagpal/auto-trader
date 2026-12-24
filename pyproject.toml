@@ -78,3 +78,10 @@ name = "Schemas depend on nothing inside trader"
 type = "forbidden"
 source_modules = ["trader.schemas"]
 forbidden_modules = ["trader.data", "trader.signals", "trader.agents", "trader.graph", "trader.risk", "trader.execution", "trader.portfolio"]
+
+[[tool.importlinter.contracts]]
+name = "Construction never depends on LLM code"
+type = "forbidden"
+source_modules = ["trader.construction"]
+forbidden_modules = ["trader.agents", "trader.graph", "anthropic", "langchain", "langgraph"]
+allow_indirect_imports = false

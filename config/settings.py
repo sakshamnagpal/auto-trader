@@ -130,6 +130,19 @@ class Settings(BaseSettings):
     alpha_ic_horizon_days: int = Field(default=21, gt=0)
     alpha_refit_months: Annotated[tuple[int, ...], NoDecode] = (1, 4, 7, 10)
 
+    # Portfolio constructor (issue #23; FR-DEC-5 to 8, design 11). Each cap must sit
+    # strictly below its risk limit in config/limits.yaml (checked at startup). The
+    # limit offset and minimum order value are BACKTEST_LIMIT_OFFSET_PCT and
+    # BACKTEST_MIN_ORDER_AUD.
+    construct_n: int = Field(default=12, gt=0)
+    construct_name_cap: Decimal = Field(default=Decimal("0.08"), gt=0, le=1)
+    construct_sector_cap: Decimal = Field(default=Decimal("0.25"), gt=0, le=1)
+    construct_adv_cap: Decimal = Field(default=Decimal("0.008"), gt=0, le=1)
+    construct_vol_target: float = Field(default=0.15, gt=0)
+    construct_no_trade_band: Decimal = Field(default=Decimal("0.02"), ge=0, lt=1)
+    construct_rank_buffer: int = Field(default=2, ge=1)
+    construct_max_orders: int = Field(default=9, gt=0)
+
     # Transaction cost model (issue #13). Brokerage: IBKR fixed ASX pricing, ex GST.
     cost_brokerage_pct: Decimal = Field(default=Decimal("0.0008"), ge=0)
     cost_brokerage_min_aud: Decimal = Field(default=Decimal("6.00"), ge=0)
