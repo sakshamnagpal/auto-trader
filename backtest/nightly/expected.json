@@ -1,46 +1,46 @@
 {
   "comparisons": {
     "naive_momentum_vs_buy_and_hold": {
-      "active_return": 0.048917753196708436,
+      "active_return": 0.08409328728635343,
       "active_return_ci": {
-        "high": 0.0967520095222393,
-        "low": -0.007182147580611935
+        "high": 0.1343162367170141,
+        "low": 0.024827447495396622
       },
-      "alpha": 0.07317577326882423,
+      "alpha": 0.0861152124086395,
       "alpha_ci": {
-        "high": 0.11910209955802185,
-        "low": 0.012240109081733331
+        "high": 0.14065682218916062,
+        "low": 0.026531210515467387
       },
-      "beta": 0.8831725532130454,
-      "information_ratio": 1.1132404313379343,
+      "beta": 0.990262340086749,
+      "information_ratio": 2.0050882702229473,
       "information_ratio_ci": {
-        "high": 2.209409242799808,
-        "low": -0.15372246964986538
+        "high": 3.2546338235379904,
+        "low": 0.5528731545459414
       },
       "reference": "buy_and_hold",
       "strategy": "naive_momentum",
-      "tracking_error": 0.043941768390425094
+      "tracking_error": 0.041939942762222154
     },
     "naive_momentum_vs_index": {
-      "active_return": 0.12021412665877684,
+      "active_return": 0.15538966074842184,
       "active_return_ci": {
-        "high": 0.19715319576296897,
-        "low": 0.045778207505604754
+        "high": 0.23629525801798376,
+        "low": 0.0746122590301729
       },
-      "alpha": 0.14156294517195356,
+      "alpha": 0.16407698249029068,
       "alpha_ci": {
-        "high": 0.2139748955625528,
-        "low": 0.06335698854775389
+        "high": 0.24567774013687738,
+        "low": 0.08032070962556997
       },
-      "beta": 0.8434187165518054,
-      "information_ratio": 2.0713059889426106,
+      "beta": 0.9362835003150335,
+      "information_ratio": 2.5584712332522543,
       "information_ratio_ci": {
-        "high": 3.3192938161537517,
-        "low": 0.8216707543523524
+        "high": 3.871281757102674,
+        "low": 1.2139454443161202
       },
       "reference": "index",
       "strategy": "naive_momentum",
-      "tracking_error": 0.058037840522126544
+      "tracking_error": 0.06073535583626439
     },
     "price_alpha_vs_buy_and_hold": {
       "active_return": -0.004072948564012989,
@@ -85,35 +85,35 @@
       "tracking_error": 0.060060045591575524
     },
     "price_alpha_vs_naive_momentum": {
-      "active_return": -0.05299070176072142,
+      "active_return": -0.08816623585036641,
       "active_return_ci": {
-        "high": 0.0432818838979045,
-        "low": -0.12902721673435952
+        "high": -0.002823887101179697,
+        "low": -0.16697041049762945
       },
-      "alpha": -0.020430231585521947,
+      "alpha": -0.028676018464394742,
       "alpha_ci": {
-        "high": 0.06879476378515251,
-        "low": -0.09854962498814092
+        "high": 0.047685410023306105,
+        "low": -0.10107515661082925
       },
-      "beta": 0.8730870401593264,
-      "information_ratio": -0.9046354055770984,
+      "beta": 0.7960799331056355,
+      "information_ratio": -1.4495880837632769,
       "information_ratio_ci": {
-        "high": 0.7908418670137899,
-        "low": -2.2267909544938527
+        "high": -0.05079684930176545,
+        "low": -2.7467346526452743
       },
       "reference": "naive_momentum",
       "strategy": "price_alpha",
-      "tracking_error": 0.05857686028430074
+      "tracking_error": 0.06082157879049197
     }
   },
   "deflated_sharpe": {
     "naive_momentum": {
       "n_trials": 2,
-      "value": 0.9945181863229877
+      "value": 0.995148263762932
     },
     "price_alpha": {
       "n_trials": 2,
-      "value": 0.9769325836887842
+      "value": 0.9753872593363698
     }
   },
   "metrics": {
@@ -158,43 +158,43 @@
       "years": 1.5476190476190477
     },
     "naive_momentum": {
-      "alpha": 0.1415629451719544,
+      "alpha": 0.16407698249029162,
       "alpha_ci": {
-        "high": 0.21397489556255261,
-        "low": 0.06335698854775373
+        "high": 0.24567774013687685,
+        "low": 0.08032070962557118
       },
-      "alpha_tstat": 3.1966539998803407,
+      "alpha_tstat": 3.3750453153491984,
       "benchmark_total_return": 0.22108464818184292,
-      "beta": 0.8434187165518076,
+      "beta": 0.9362835003150362,
       "bootstrap_samples": 200,
-      "cagr": 0.2837451207635322,
+      "cagr": 0.3276588510034628,
       "confidence_level": 0.95,
-      "cost_drag": 0.006823949965910705,
+      "cost_drag": 0.007575598944787535,
       "days": 391,
-      "end_equity": "147191.884750000000",
-      "fill_rate": 0.8345864661654135,
-      "hit_rate": 0.7543859649122807,
-      "information_ratio": 2.0713059889426404,
+      "end_equity": "155056.866900000000",
+      "fill_rate": 1.0,
+      "hit_rate": 0.765625,
+      "information_ratio": 2.5584712332522814,
       "information_ratio_ci": {
-        "high": 3.3192938161537784,
-        "low": 0.8216707543524016
+        "high": 3.871281757102706,
+        "low": 1.213945444316178
       },
-      "max_drawdown": 0.06937907501130602,
-      "orders_filled": 111,
-      "orders_sent": 133,
-      "round_trips": 57,
-      "sharpe": 2.2201981082681863,
+      "max_drawdown": 0.07452230762535217,
+      "orders_filled": 122,
+      "orders_sent": 122,
+      "round_trips": 64,
+      "sharpe": 2.2798855554116044,
       "sharpe_ci": {
-        "high": 3.5422020091194755,
-        "low": 0.8039305757100362
+        "high": 3.5834582278542833,
+        "low": 0.8545446302561293
       },
       "start_equity": "100000",
-      "total_costs": "1346.47",
-      "total_return": 0.4719188475,
-      "tracking_error": 0.05803784052212638,
-      "turnover": 1.6205159553009825,
-      "volatility": 0.1155561240570152,
-      "win_loss_ratio": 1.308196708229535,
+      "total_costs": "1529.35",
+      "total_return": 0.550568669,
+      "tracking_error": 0.06073535583626427,
+      "turnover": 1.8906234250070026,
+      "volatility": 0.12795950280371216,
+      "win_loss_ratio": 1.174571567513848,
       "years": 1.5476190476190477
     },
     "price_alpha": {

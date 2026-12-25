@@ -504,6 +504,7 @@ Every run writes a `research_trials` row (family = strategy name unless `Backtes
 **Baseline report (issue #15).** `uv run trader-baseline-report` runs the first two variants and the buy-and-hold reference over one window and writes `reports/baseline/<date>/`: a markdown report, SVG charts, `summary.json` and `daily.csv`.
 
 - **Window:** from the first month in which the alpha model can be fitted to the day before the holdout. The weights are walk-forward (section 10.4). The choice of features is not, and the report says so.
+- **Naive momentum** sends unfinished orders again on the days after a rebalance, strongest momentum first, as sale proceeds settle (`TargetRebalancer`). Without this, buys that settled cash could not fund on the first day were lost for a month.
 - **Price-only alpha** calls the constructor on the first trading day of each month. On other days it calls it only to finish deferred orders or to leave a stock that dropped out of the universe.
 - **Buy and hold** buys the first day's universe at equal weight, retries unfilled names for 5 days, and never trades again. `BACKTEST_MIN_ORDER_AUD` is 0 for this run, because each position is smaller than the usual minimum.
 - **Comparison:** variants are compared on active returns, with block bootstrap intervals (section 12.3).

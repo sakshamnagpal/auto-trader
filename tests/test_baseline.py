@@ -5,10 +5,13 @@ from __future__ import annotations
 import json
 import shutil
 from collections.abc import Iterator
-from datetime import date
+from datetime import date, datetime, time
+from decimal import Decimal
 from itertools import pairwise
 from pathlib import Path
+from typing import cast
 from xml.etree import ElementTree
+from zoneinfo import ZoneInfo
 
 import duckdb
 import numpy as np
@@ -29,6 +32,7 @@ from trader.backtest.baseline_report import (
 from trader.backtest.charts import Line, line_chart, nice_ticks, spread
 from trader.backtest.engine import settings_snapshot
 from trader.backtest.reproduce import compare, reproduce
+from trader.backtest.result import OrderOutcome
 from trader.backtest.signal_report import GATE_FAMILY
 from trader.backtest.strategies import (
     BUY_AND_HOLD,
@@ -37,9 +41,18 @@ from trader.backtest.strategies import (
     STRATEGY_SETTINGS,
     build_strategy,
 )
+from trader.backtest.strategy import StrategyContext, TargetRebalancer
 from trader.data.store import connect, migrate
+from trader.research.data import ResearchData
 from trader.research.registry import family_deflated_sharpe, record_trial, trials
-from trader.schemas import Side
+from trader.schemas import (
+    MarketContext,
+    PortfolioSnapshot,
+    Position,
+    Side,
+    TickerMarket,
+    Universe,
+)
 
 CLEAN = "a" * 40
 DATASET = Path(__file__).parent.parent / nightly.DIRECTORY
@@ -74,17 +87,84 @@ def test_the_first_day_already_has_a_fit(world: World) -> None:
     assert min(o.decided_on for o in report.runs[PRICE_ALPHA].orders) == report.start
 
 
-def test_naive_momentum_holds_the_top_names_equally_and_trades_monthly(world: World) -> None:
+def test_naive_momentum_holds_the_top_names_equally(world: World) -> None:
     _, report = world
     orders = report.runs[NAIVE].orders
     first = [o for o in orders if o.decided_on == report.start]
     assert len(first) == 15 and all(o.side is Side.BUY for o in first)
     values = [float(o.quantity * o.limit_price) for o in first]
     assert max(values) - min(values) < 100_000 * 0.002  # equal but for whole shares
-    month_starts = {}
+    # unfinished orders are carried over; none is lost to unsettled cash
+    lost = [o for o in orders if o.outcome is OrderOutcome.INSUFFICIENT_CASH]
+    assert lost == []
+    # a new name can only enter on the first trading day of a month
+    month_of: dict[tuple[int, int], date] = {}
     for d in report.days:
-        month_starts.setdefault((d.year, d.month), d)
-    assert {o.decided_on for o in orders} <= set(month_starts.values())
+        month_of.setdefault((d.year, d.month), d)
+    days = sorted({o.decided_on for o in orders})
+    assert set(month_of.values()) & set(days)
+    assert any(d not in month_of.values() for d in days)
+
+
+def _ctx(
+    day: date, held: dict[str, int], cash: str, equity: str, tickers: str = "ABCDZ"
+) -> StrategyContext:
+    as_of = datetime.combine(day, time(17, 30), tzinfo=ZoneInfo("Australia/Sydney"))
+    price = Decimal(10)
+    return StrategyContext(
+        as_of=as_of,
+        day=day,
+        data=cast(ResearchData, None),
+        portfolio=PortfolioSnapshot(
+            as_of=as_of,
+            cash=Decimal(equity) - sum(held.values()) * price,
+            equity=Decimal(equity),
+            peak_equity=Decimal(equity),
+            daily_pnl=Decimal(0),
+            positions=tuple(
+                Position(ticker=f"{t}{t}{t}", quantity=q, avg_cost=price) for t, q in held.items()
+            ),
+        ),
+        settled_cash=Decimal(cash),
+        market=MarketContext(
+            as_of=as_of,
+            tickers={
+                f"{t}{t}{t}": TickerMarket(last_close=price, adv_20d=Decimal(10**6))
+                for t in tickers
+            },
+        ),
+        universe=cast(Universe, None),
+    )
+
+
+def test_rebalancer_buys_the_strongest_first_and_the_rest_when_cash_settles() -> None:
+    r = TargetRebalancer(Settings(), ("x",))
+    half = Decimal("0.5")
+    # A and B are held; the new targets are Z (strongest) then C
+    ctx = _ctx(date(2024, 1, 2), {"A": 400, "B": 400}, "2000", "10000")
+    day1 = r.start(ctx, {"ZZZ": half, "CCC": half}).proposals
+    assert [(p.ticker, p.side) for p in day1] == [
+        ("AAA", Side.SELL),
+        ("BBB", Side.SELL),
+        ("ZZZ", Side.BUY),
+    ]
+    assert day1[2].quantity == 198  # what 2,000 buys at 10.10
+
+    # both sells filled but unsettled, B only half; no cash yet
+    ctx = _ctx(date(2024, 1, 3), {"B": 200, "Z": 198}, "0", "10000")
+    day2 = r.resume(ctx).proposals
+    assert [(p.ticker, p.side, p.quantity) for p in day2] == [("BBB", Side.SELL, 200)]
+
+    # cash settled: Z is finished first, then C
+    ctx = _ctx(date(2024, 1, 4), {"Z": 198}, "8020", "10000")
+    day3 = r.resume(ctx).proposals
+    assert [p.ticker for p in day3] == ["ZZZ", "CCC"]
+    assert sum(p.quantity * p.limit_price for p in day3) <= Decimal(8020)
+
+    # everything bought: nothing more, whatever prices do
+    done = {"Z": 198 + day3[0].quantity, "C": day3[1].quantity}
+    assert r.resume(_ctx(date(2024, 1, 5), done, "100", "10000")).proposals == ()
+    assert r.resume(_ctx(date(2024, 1, 8), done, "100", "90000")).proposals == ()
 
 
 def test_price_alpha_goes_through_the_constructor(world: World) -> None:

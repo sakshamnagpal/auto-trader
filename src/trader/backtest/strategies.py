@@ -1,6 +1,8 @@
 """The baseline strategies and their reference (issue #15; design 12.7).
 
-- `NaiveMomentumStrategy`: raw 12-1 momentum, top N, equal weight, monthly.
+- `NaiveMomentumStrategy`: raw 12-1 momentum, top N, equal weight, monthly. Orders not
+  filled, or not funded because sale proceeds have not settled, are sent again on the
+  following days, strongest momentum first.
 - `PriceAlphaStrategy`: the alpha model on its price features, walk-forward, through
   the portfolio constructor. Scheduled rebalance on the first trading day of each
   month. On other days it acts only to finish orders the constructor deferred, or to
@@ -26,6 +28,7 @@ from trader.backtest.strategy import (
     Decision,
     Strategy,
     StrategyContext,
+    TargetRebalancer,
     orders_for_target_weights,
 )
 from trader.construction.constructor import ConstructionInputs, construct
@@ -79,11 +82,15 @@ class NaiveMomentumStrategy:
     n: int
     settings: Settings
     _month: tuple[int, int] | None = field(default=None, init=False)
+    _rebalancer: TargetRebalancer = field(init=False)
+
+    def __post_init__(self) -> None:
+        self._rebalancer = TargetRebalancer(self.settings, (NAIVE_SIGNAL,))
 
     def decide(self, ctx: StrategyContext) -> Decision:
         month = (ctx.day.year, ctx.day.month)
         if month == self._month:
-            return Decision()
+            return self._rebalancer.resume(ctx)
         self._month = month
         names = _names(ctx, self.settings)
         if not names:
@@ -96,10 +103,7 @@ class NaiveMomentumStrategy:
         top = sorted(raw, key=lambda t: (-raw[t], t))[: self.n]
         if not top:
             return Decision()
-        proposals = orders_for_target_weights(
-            ctx, _equal_weights(top), signal_ids=(NAIVE_SIGNAL,), settings=self.settings
-        )
-        return Decision(proposals=tuple(proposals))
+        return self._rebalancer.start(ctx, _equal_weights(top))
 
 
 @dataclass
@@ -175,7 +179,12 @@ class BuyAndHoldStrategy:
 def strategy_params(name: str, settings: Settings, limits: RiskLimits) -> dict[str, Any]:
     """The parameters recorded with a trial of strategy `name`."""
     if name == NAIVE:
-        return {"signal": NAIVE_SIGNAL, "top_n": settings.baseline_top_n, "rebalance": "monthly"}
+        return {
+            "signal": NAIVE_SIGNAL,
+            "top_n": settings.baseline_top_n,
+            "rebalance": "monthly",
+            "unfinished_orders": "carried",
+        }
     if name == PRICE_ALPHA:
         return {"rebalance": "monthly", "limits": limits.model_dump(mode="json")}
     if name == BUY_AND_HOLD:
