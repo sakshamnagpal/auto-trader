@@ -1,5 +1,5 @@
-"""Signal research report and signal gate (issue #21; FR-EVAL-5, FR-SIG-8; design
-10.5 and 12.1).
+"""Signal research report and signal gate (issues #21 and #55; FR-EVAL-5, FR-SIG-8;
+design 10.5 and 12.1).
 
     uv run trader-signal-report [--start 2015-01-01] [--end 2025-11-30] [--step 1]
 
@@ -11,11 +11,12 @@ For every ranking signal (`<signal>.z`, as the alpha model will use it):
    forward returns from the next open to the close `h` days on (adjusted prices).
 2. Summarise the rank IC by horizon, year and sector, with Newey-West t-statistics,
    and the signal's turnover (`trader.backtest.ic`).
-3. Gate: the IC t-statistic at SIGNAL_GATE_HORIZON_DAYS must reach
-   SIGNAL_GATE_MIN_TSTAT, and a standalone backtest (top SIGNAL_GATE_TOP_N names by
-   z-score, equal weight, rebalanced on the first trading day of each month, default
-   costs) must end with a positive net return. The result is stored in
-   `signal_gates` with its date.
+3. Gate (ADR 0011): at SIGNAL_GATE_HORIZON_DAYS the IC t-statistic must reach
+   SIGNAL_GATE_MIN_TSTAT and the mean IC must be positive in each half of the sample
+   dates. A standalone backtest (top SIGNAL_GATE_TOP_N names by z-score, equal
+   weight, rebalanced on the first trading day of each month, default costs) must
+   end with a positive net return and a positive annualised alpha. The result is
+   stored in `signal_gates` with its date.
 
 The IC run writes one `research_trials` row (family `signal_ic`); each gate
 backtest writes its own (family `gate:<signal>`). The holdout is never opened, so a
@@ -40,7 +41,8 @@ from pydantic import BaseModel, ConfigDict
 
 from config.settings import Settings, get_settings
 from trader.backtest.engine import BacktestConfig, decision_time, run_backtest
-from trader.backtest.ic import CrossSection, SignalIc, analyse
+from trader.backtest.ic import CrossSection, SignalIc, analyse, half_window_ics
+from trader.backtest.result import Interval
 from trader.backtest.strategy import Decision, StrategyContext, orders_for_target_weights
 from trader.data.accessors import rebalance_date
 from trader.data.corrections import correction_note
@@ -103,6 +105,8 @@ class SignalReport(BaseModel):
     sample_dates: int
     results: tuple[SignalIc, ...]
     gates: tuple[SignalGate, ...]
+    alpha_intervals: dict[str, Interval | None]  # by signal, at the settings confidence
+    confidence_level: float
     backfilled_sectors: tuple[str, ...]
     caveats: tuple[str, ...]
 
@@ -145,10 +149,61 @@ def signals_at(
 # ---------------------------------------------------------------- gate backtest
 
 
-def passes_gate(ic_tstat: float | None, net_return: float | None, min_tstat: float) -> bool:
-    """FR-SIG-8: IC t-statistic of at least `min_tstat` and a positive net return."""
-    return (
-        ic_tstat is not None and ic_tstat >= min_tstat and net_return is not None and net_return > 0
+def _positive(value: float | None) -> bool:
+    return value is not None and value > 0
+
+
+def gate_conditions(
+    *,
+    ic_tstat: float | None,
+    net_return: float | None,
+    alpha: float | None,
+    mean_ic_first_half: float | None,
+    mean_ic_second_half: float | None,
+    min_tstat: float,
+) -> dict[str, bool]:
+    """Each gate condition with its own result (FR-SIG-8, ADR 0011). A missing value
+    fails the condition it belongs to."""
+    return {
+        "ic_tstat": ic_tstat is not None and ic_tstat >= min_tstat,
+        "net_return": _positive(net_return),
+        "alpha": _positive(alpha),
+        "mean_ic_first_half": _positive(mean_ic_first_half),
+        "mean_ic_second_half": _positive(mean_ic_second_half),
+    }
+
+
+def passes_gate(
+    *,
+    ic_tstat: float | None,
+    net_return: float | None,
+    alpha: float | None,
+    mean_ic_first_half: float | None,
+    mean_ic_second_half: float | None,
+    min_tstat: float,
+) -> bool:
+    """True when every gate condition holds."""
+    return all(
+        gate_conditions(
+            ic_tstat=ic_tstat,
+            net_return=net_return,
+            alpha=alpha,
+            mean_ic_first_half=mean_ic_first_half,
+            mean_ic_second_half=mean_ic_second_half,
+            min_tstat=min_tstat,
+        ).values()
+    )
+
+
+def gate_checks(gate: SignalGate, min_tstat: float) -> dict[str, bool]:
+    """`gate_conditions` for a gate evaluated under ADR 0011."""
+    return gate_conditions(
+        ic_tstat=gate.ic_tstat,
+        net_return=gate.backtest_net_return,
+        alpha=gate.alpha,
+        mean_ic_first_half=gate.mean_ic_first_half,
+        mean_ic_second_half=gate.mean_ic_second_half,
+        min_tstat=min_tstat,
     )
 
 
@@ -301,6 +356,7 @@ def run_signal_report(
         settings=s,
     )
     gates = []
+    alpha_intervals: dict[str, Interval | None] = {}
     for r in results:
         bt = run_backtest(
             conn,
@@ -318,7 +374,16 @@ def run_signal_report(
         )
         stat = r.by_horizon[cfg.gate_horizon]
         net = bt.metrics.total_return
-        passed = passes_gate(stat.tstat, net, cfg.gate_min_tstat)
+        first_half, second_half = half_window_ics(r.series, cfg.gate_horizon)
+        passed = passes_gate(
+            ic_tstat=stat.tstat,
+            net_return=net,
+            alpha=bt.metrics.alpha,
+            mean_ic_first_half=first_half,
+            mean_ic_second_half=second_half,
+            min_tstat=cfg.gate_min_tstat,
+        )
+        alpha_intervals[r.signal] = bt.metrics.alpha_ci
         gate = SignalGate(
             gate_id=str(uuid.uuid4()),
             signal=r.signal,
@@ -333,6 +398,10 @@ def run_signal_report(
             backtest_trial_id=bt.trial_id,
             passed=passed,
             config_hash=config_hash(record),
+            alpha=bt.metrics.alpha,
+            alpha_tstat=bt.metrics.alpha_tstat,
+            mean_ic_first_half=first_half,
+            mean_ic_second_half=second_half,
         )
         record_gate(conn, gate)
         gates.append(gate)
@@ -360,6 +429,8 @@ def run_signal_report(
         sample_dates=len(sections),
         results=results,
         gates=tuple(gates),
+        alpha_intervals=alpha_intervals,
+        confidence_level=s.confidence_level,
         backfilled_sectors=tuple(sorted(backfilled)),
         caveats=tuple(caveats),
     )
@@ -373,6 +444,44 @@ def _fmt(value: float | None, digits: int = 3) -> str:
     return "n/a" if value is None else f"{value:.{digits}f}"
 
 
+def _result(ok: bool) -> str:
+    return "pass" if ok else "fail"
+
+
+def _condition_rows(report: SignalReport, gate: SignalGate) -> list[str]:
+    min_tstat: float = report.config["gate_min_tstat"]
+    ci = report.alpha_intervals.get(gate.signal)
+    interval = "n/a" if ci is None else f"{_fmt(ci.low, 4)} to {_fmt(ci.high, 4)}"
+    alpha = (
+        f"{_fmt(gate.alpha, 4)} (t {_fmt(gate.alpha_tstat, 2)}; "
+        f"{report.confidence_level:.0%} interval {interval})"
+    )
+    shown = {
+        "ic_tstat": (
+            f"{gate.horizon_days}-day rank IC, Newey-West t",
+            _fmt(gate.ic_tstat, 2),
+            f"at least {min_tstat}",
+        ),
+        "net_return": ("Net return after costs", _fmt(gate.backtest_net_return, 4), "above 0"),
+        "alpha": ("Annualised alpha after costs", alpha, "above 0"),
+        "mean_ic_first_half": (
+            "Mean IC, first half",
+            _fmt(gate.mean_ic_first_half, 4),
+            "above 0",
+        ),
+        "mean_ic_second_half": (
+            "Mean IC, second half",
+            _fmt(gate.mean_ic_second_half, 4),
+            "above 0",
+        ),
+    }
+    rows = []
+    for name, ok in gate_checks(gate, min_tstat).items():
+        label, value, needed = shown[name]
+        rows.append(f"| `{gate.signal}` | {label} | {value} | {needed} | {_result(ok)} |")
+    return rows
+
+
 def render_markdown(report: SignalReport) -> str:
     cfg = report.config
     horizons: list[int] = list(cfg["horizons"])
@@ -383,19 +492,31 @@ def render_markdown(report: SignalReport) -> str:
         f"days ({report.sample_dates} dates)",
         f"- Evaluated: {report.evaluated_at.isoformat()}; trial `{report.trial_id}`",
         f"- Gate: Newey-West t >= {cfg['gate_min_tstat']} at {cfg['gate_horizon']} days, "
-        f"and a positive net return for the top {cfg['gate_top_n']} names, equal weight, "
-        "monthly",
+        "a positive mean IC in each half of the dates, and a positive net return and "
+        f"alpha for the top {cfg['gate_top_n']} names, equal weight, monthly (ADR 0011)",
         "",
         "## Gate (FR-SIG-8)",
         "",
-        "| Signal | Horizon | Mean IC | NW t | Dates | Backtest net return | Passed |",
-        "| --- | --- | --- | --- | --- | --- | --- |",
+        "| Signal | Horizon | Mean IC | Dates | Gate |",
+        "| --- | --- | --- | --- | --- |",
     ]
     for g in report.gates:
         lines.append(
-            f"| `{g.signal}` | {g.horizon_days} | {_fmt(g.mean_ic, 4)} | {_fmt(g.ic_tstat, 2)} "
-            f"| {g.n_dates} | {_fmt(g.backtest_net_return, 4)} | {'yes' if g.passed else 'no'} |"
+            f"| `{g.signal}` | {g.horizon_days} | {_fmt(g.mean_ic, 4)} | {g.n_dates} "
+            f"| {_result(g.passed)} |"
         )
+    lines += [
+        "",
+        "### Conditions",
+        "",
+        "Every condition must pass. The alpha condition uses the point estimate; its "
+        "t-statistic and interval are for information.",
+        "",
+        "| Signal | Condition | Value | Needed | Result |",
+        "| --- | --- | --- | --- | --- |",
+    ]
+    for g in report.gates:
+        lines += _condition_rows(report, g)
     head = " | ".join(f"{h}d mean IC (t)" for h in horizons)
     lines += [
         "",
@@ -511,7 +632,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     for g in report.gates:
         print(
             f"{g.signal}: t={_fmt(g.ic_tstat, 2)} net={_fmt(g.backtest_net_return, 4)} "
-            f"passed={g.passed}"
+            f"alpha={_fmt(g.alpha, 4)} ic_halves={_fmt(g.mean_ic_first_half, 4)}/"
+            f"{_fmt(g.mean_ic_second_half, 4)} passed={g.passed}"
         )
     print(f"Report written to {out / 'report.md'}")
     return 0

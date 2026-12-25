@@ -95,6 +95,20 @@ def summarise(values: Sequence[float], lags: int) -> IcStat:
     )
 
 
+def half_window_ics(points: Sequence[IcPoint], horizon: int) -> tuple[float | None, float | None]:
+    """Mean IC at `horizon` in each half of the evaluated dates, in date order (ADR
+    0011). With an odd count the extra date is in the second half. An empty half is
+    None."""
+    ordered = sorted((p for p in points if p.horizon == horizon), key=lambda p: p.day)
+    values = [p.ic for p in ordered]
+    mid = len(values) // 2
+    first, second = values[:mid], values[mid:]
+    return (
+        sum(first) / len(first) if first else None,
+        sum(second) / len(second) if second else None,
+    )
+
+
 def signal_turnover(sections: Sequence[CrossSection], signal: str) -> float | None:
     """1 - mean rank correlation of the signal between consecutive sample dates."""
     corrs: list[float] = []

@@ -1,4 +1,4 @@
-"""Signal gate results (FR-SIG-8, design 10.5; issue #21).
+"""Signal gate results (FR-SIG-8, design 10.5; issues #21, #55).
 
 `record_gate` appends one evaluation; rows are never updated, so the history of
 every gate decision is kept. `latest_gate(conn, signal, as_of)` is the result in
@@ -17,13 +17,14 @@ from trader.schemas import SignalGate
 
 _COLUMNS = (
     "gate_id, signal, evaluated_at, window_start, window_end, horizon_days, mean_ic, "
-    "ic_tstat, n_dates, backtest_net_return, backtest_trial_id, passed, config_hash"
+    "ic_tstat, n_dates, backtest_net_return, backtest_trial_id, passed, config_hash, "
+    "alpha, alpha_tstat, mean_ic_first_half, mean_ic_second_half"
 )
 
 
 def record_gate(conn: duckdb.DuckDBPyConnection, gate: SignalGate) -> None:
     conn.execute(
-        f"INSERT INTO signal_gates ({_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        f"INSERT INTO signal_gates ({_COLUMNS}) VALUES ({', '.join('?' * 17)})",
         [
             gate.gate_id,
             gate.signal,
@@ -38,6 +39,10 @@ def record_gate(conn: duckdb.DuckDBPyConnection, gate: SignalGate) -> None:
             gate.backtest_trial_id,
             gate.passed,
             gate.config_hash,
+            gate.alpha,
+            gate.alpha_tstat,
+            gate.mean_ic_first_half,
+            gate.mean_ic_second_half,
         ],
     )
 
