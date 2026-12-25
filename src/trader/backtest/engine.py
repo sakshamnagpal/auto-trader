@@ -5,8 +5,8 @@
 Each trading day `t` (a date with a bar for MARKET_PROXY_TICKER), in this order:
 
 1. Sale proceeds due today settle.
-2. Splits ex-dated `t` rescale held shares and lots; open orders in that ticker are
-   cancelled. Cash dividends ex-dated `t` are credited on held shares.
+2. Cash dividends ex-dated `t` are credited on held shares. Then splits ex-dated `t`
+   rescale held shares and lots; open orders in that ticker are cancelled.
 3. Yesterday's orders meet today's bar under the simulator fill rule
    (`trader.fills`), sells first. Costs come from `trader.costs`, using the market
    context the order was decided with. Buys spend settled cash only and are cut to
@@ -493,12 +493,14 @@ def _corporate_actions(
     names = sorted(set(book.held()) | {p.proposal.ticker for p in pending})
     if not names:
         return pending
+    # Dividends first: an amount is per share before a split on the same ex-date, the
+    # basis `trader.data.adjust` uses.
+    for div in data.dividends(book.held(), day, day, as_of):
+        book.cash += div.amount * book.quantity(div.ticker)
     split_tickers: set[str] = set()
     for sp in data.splits(names, day, day, as_of):
         book.split(sp.ticker, sp.ratio)
         split_tickers.add(sp.ticker)
-    for div in data.dividends(book.held(), day, day, as_of):
-        book.cash += div.amount * book.quantity(div.ticker)
     kept: list[_Pending] = []
     for p in pending:
         if p.proposal.ticker in split_tickers:

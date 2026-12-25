@@ -231,7 +231,7 @@ ingest -> quality_gate -> [quant_signals, announcements_analyst, fundamentals_an
   - `stale_run`: zero-volume repeated closes.
 - Manual corrections (`trader.data.corrections`, migration 0006 `price_corrections`, issue #46; `uv run trader-price-correction TICKER DATE bar|split|dividend (--field F --value V | --delete) --reason ... --author ...`):
   - Corrections are append-only. The latest correction per (ticker, date, target, field) is in force, and a later delete removes older field corrections.
-  - They are applied on top of vendor data on every ingestion, and by `apply_corrections` without a fetch, then `prices_adj` is rebuilt. Re-ingesting never undoes them, and the vendor cache is never edited. A capital return is recorded as a dividend.
+  - They are applied on top of vendor data on every ingestion, and by `apply_corrections` without a fetch, then `prices_adj` is rebuilt. Re-ingesting never undoes them, and the vendor cache is never edited. A capital return is recorded as a dividend. When it shares an ex-date with a split or consolidation, the amount is per share before that split, as announced.
   - **Point in time (owner decision, option a):** a `vendor_error` correction keeps the row's original `available_at` or `published_at`, so research sees the true history. Any other correction is stamped at `recorded_at`.
   - Backtest and signal reports list the corrections in force for their window.
 , FR-DATA-3, 8, 9; `uv run trader-reference`):
@@ -471,7 +471,7 @@ Implementation (`trader.research`): the holdout is fixed, starting at `RESEARCH_
 `trader.backtest.run_backtest(conn, strategy, BacktestConfig(...))` replays trading days (dates with a `MARKET_PROXY_TICKER` bar). All reads go through `ResearchData` at the decision time (`BACKTEST_DECISION_TIME`, 17:30 Sydney), so the holdout and point-in-time rules apply. Each day:
 
 1. Sale proceeds due today settle (`BACKTEST_SETTLEMENT_DAYS`, 2).
-2. Splits ex-dated today rescale held shares (rounded down) and cancel open orders in that ticker. Cash dividends ex-dated today are credited on held shares, before tax; franking is ignored.
+2. Cash dividends ex-dated today are credited on held shares, before tax; franking is ignored. Then splits ex-dated today rescale held shares (rounded down) and cancel open orders in that ticker. A dividend on the same ex-date as a split is therefore paid per pre-split share.
 3. Yesterday's orders meet today's bar under the fill rule (section 5), sells first. Costs come from `trader.costs` with the `MarketContext` the order was decided with. Buys spend settled cash only and are cut to the whole shares it covers (`partially_filled`) or recorded as `insufficient_cash`.
 4. A held stock whose delisting (dated on or before today) is known is closed at its last close x (1 + final return). With no recorded final return it closes at the last close and is flagged.
 5. Positions are marked at the latest known close; a holding with no bar is valued at its stale close.
