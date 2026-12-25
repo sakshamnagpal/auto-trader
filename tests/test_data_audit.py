@@ -21,6 +21,7 @@ from trader.data.correct import main as correct_main
 from trader.data.corrections import correction_note, in_force, record_correction
 from trader.data.ingest_prices import apply_corrections, ingest_prices
 from trader.data.sources import FakePriceSource, PriceHistory, SourceBar, Split
+from trader.data.sources.base import CashDividend
 from trader.data.store import connect, migrate
 from trader.schemas import CorrectionTarget, PriceCorrection
 
@@ -384,3 +385,77 @@ def test_dividend_correction_needs_no_vendor_row(conn: duckdb.DuckDBPyConnection
     record_correction(conn, correction("dividend", DAYS[5], field="amount", value="3.00"))
     apply_corrections(conn, now=LATER)
     assert conn.execute("SELECT amount FROM dividends").fetchone() == (D("3.000000"),)
+
+
+# ---------------------------------------------------------------- dividends after a demerger
+
+
+def rescaled_history(factor: str, amounts: list[str]) -> PriceHistory:
+    """Prices of A$30.00 to A$30.19 times `factor` (a vendor rescale), then one bar as
+    traded, with a dividend every 10 bars."""
+    days = weekdays(date(2024, 1, 1), 10 * len(amounts) + 11)
+    closes = [(D("30") + D(k % 20) / 100) * D(factor) for k in range(len(days) - 1)]
+    return PriceHistory(
+        ticker="SUN",
+        source="fake",
+        bars=(
+            *(bar(d, str(c.quantize(D("0.000001")))) for d, c in zip(days, closes, strict=False)),
+            bar(days[-1], "21.40"),
+        ),
+        dividends=tuple(
+            CashDividend(ex_date=days[10 * (k + 1)], amount=D(a)) for k, a in enumerate(amounts)
+        ),
+    )
+
+
+def dividend_findings(conn: duckdb.DuckDBPyConnection, h: PriceHistory) -> list[audit.Finding]:
+    ingest_prices(conn, FakePriceSource([h]), ["SUN"], h.bars[0].date, h.bars[-1].date, now=INGEST)
+    return [f for f in run_audit(conn, settings=S) if f.check == "unscaled_dividends"]
+
+
+def test_dividends_left_as_paid_after_a_demerger_are_flagged(
+    conn: duckdb.DuckDBPyConnection,
+) -> None:
+    h = rescaled_history("0.711673", ["0.95", "0.77", "1.03", "0.0075"])
+    (finding,) = dividend_findings(conn, h)
+    assert finding.ticker == "SUN" and finding.severity == audit.Severity.HIGH
+    assert finding.start == h.dividends[0].ex_date and finding.end == h.dividends[-1].ex_date
+    assert "4 of 4" in finding.detail
+
+
+def test_corrected_dividends_clear_the_finding(conn: duckdb.DuckDBPyConnection) -> None:
+    h = rescaled_history("0.711673", ["0.95", "0.77", "1.03"])
+    assert dividend_findings(conn, h)
+    for v in h.dividends:
+        scaled = str((v.amount * D("0.711673")).quantize(D("0.000001")))
+        record_correction(conn, correction("dividend", v.ex_date, field="amount", value=scaled))
+    for _ in range(2):  # applying again never scales twice
+        apply_corrections(conn, ["SUN"], now=LATER)
+    assert dividend_findings(conn, h) == []  # and re-ingesting does not undo it
+    stored = conn.execute("SELECT amount FROM dividends ORDER BY ex_date").fetchall()
+    assert [r[0] for r in stored] == [D("0.676089"), D("0.547988"), D("0.733023")]
+
+
+def test_rights_issue_dividends_are_not_flagged(conn: duckdb.DuckDBPyConnection) -> None:
+    """The vendor scales both prices and dividends for a rights issue."""
+    amounts = [
+        str((D(a) * D("0.990459")).quantize(D("0.000001"))) for a in ("0.11", "0.10", "0.12")
+    ]
+    assert dividend_findings(conn, rescaled_history("0.990459", amounts)) == []
+
+
+def test_as_traded_prices_are_not_flagged(conn: duckdb.DuckDBPyConnection) -> None:
+    assert dividend_findings(conn, rescaled_history("1", ["0.95", "0.77", "1.03"])) == []
+
+
+@pytest.mark.parametrize(
+    "amounts",
+    [
+        pytest.param(["0.808239", "0.877810", "0.213675"], id="foreign-currency"),
+        pytest.param(["0.108951", "0.099046", "0.118856"], id="demerger-and-rights-issue"),
+    ],
+)
+def test_known_blind_spots(conn: duckdb.DuckDBPyConnection, amounts: list[str]) -> None:
+    """Unscaled amounts that were never round (BHP), or that a rights issue also scaled
+    (TAH), cannot be told apart from scaled ones. They need a manual review."""
+    assert dividend_findings(conn, rescaled_history("0.136705", amounts)) == []
