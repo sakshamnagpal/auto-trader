@@ -56,7 +56,7 @@ from trader.backtest.engine import (
 )
 from trader.backtest.ic import CrossSection, SignalIc, analyse, half_window_ics
 from trader.backtest.result import BacktestResult, Interval
-from trader.backtest.strategy import Decision, StrategyContext, orders_for_target_weights
+from trader.backtest.strategy import Decision, StrategyContext, TargetRebalancer
 from trader.data.accessors import rebalance_date
 from trader.data.corrections import correction_note
 from trader.data.signal_gates import record_gate
@@ -249,18 +249,24 @@ def gate_checks(gate: SignalGate, min_tstat: float) -> dict[str, bool]:
 @dataclass
 class TopNStrategy:
     """Top `n` names by one signal's z-score, equal weight, rebalanced on the first
-    trading day of each month (and on the first day of the backtest)."""
+    trading day of each month (and on the first day of the backtest). Orders not
+    filled, or not funded because sale proceeds have not settled, are sent again on
+    the following days, highest rank first (issue #72)."""
 
     conn: duckdb.DuckDBPyConnection
     signal: str
     n: int
     settings: Settings
     _month: tuple[int, int] | None = field(default=None, init=False)
+    _rebalancer: TargetRebalancer = field(init=False)
+
+    def __post_init__(self) -> None:
+        self._rebalancer = TargetRebalancer(self.settings, (f"{self.signal}{Z_SUFFIX}",))
 
     def decide(self, ctx: StrategyContext) -> Decision:
         month = (ctx.day.year, ctx.day.month)
         if month == self._month:
-            return Decision()
+            return self._rebalancer.resume(ctx)
         self._month = month
         names = [t for t in ctx.universe.tickers if t != self.settings.market_proxy_ticker]
         if not names:
@@ -271,13 +277,7 @@ class TopNStrategy:
         if not top:
             return Decision()
         weight = Decimal(1) / Decimal(len(top))
-        proposals = orders_for_target_weights(
-            ctx,
-            {t: weight for t in top},
-            signal_ids=(f"{self.signal}{Z_SUFFIX}",),
-            settings=self.settings,
-        )
-        return Decision(proposals=tuple(proposals))
+        return self._rebalancer.start(ctx, {t: weight for t in top})
 
 
 # ---------------------------------------------------------------- collection
@@ -420,7 +420,12 @@ def run_signal_report(
             TopNStrategy(conn, r.signal, cfg.gate_top_n, s),
             BacktestConfig(
                 strategy=f"{GATE_PREFIX}{r.signal}",
-                params={"signal": r.signal, "top_n": cfg.gate_top_n, "rebalance": "monthly"},
+                params={
+                    "signal": r.signal,
+                    "top_n": cfg.gate_top_n,
+                    "rebalance": "monthly",
+                    "unfinished_orders": "carried",
+                },
                 start=cfg.start,
                 end=cfg.end,
                 family=GATE_FAMILY,
