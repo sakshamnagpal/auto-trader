@@ -202,6 +202,7 @@ class ResearchTrial(Contract):
     created_at: AwareDatetime
     deflated_sharpe: float | None = None
     n_trials: int | None = Field(default=None, ge=1)
+    data_fingerprint: str | None = None  # None: logged before issue #56
 
 
 class SignalGate(Contract):

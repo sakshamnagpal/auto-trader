@@ -2,6 +2,7 @@
 design 10.5 and 12.1).
 
     uv run trader-signal-report [--start 2015-01-01] [--end 2025-11-30] [--step 1]
+                                [--exploratory]
 
 For every ranking signal (`<signal>.z`, as the alpha model will use it):
 
@@ -23,6 +24,9 @@ backtest writes its own, all in the family `signal_gate`. Once all are logged, t
 deflated Sharpe ratio of each is computed against that family and stored. It is
 reported only, not a gate condition (ADR 0011). The holdout is never opened, so a
 window reaching into it raises HoldoutError.
+
+The command refuses to run from uncommitted code (issue #56). `--exploratory` runs
+anyway: the trials are still logged, and the report says it is not reproducible.
 """
 
 from __future__ import annotations
@@ -30,6 +34,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import sys
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -43,7 +48,12 @@ from pydantic import BaseModel, ConfigDict
 
 from config.settings import Settings, get_settings
 from trader.backtest import metrics as m
-from trader.backtest.engine import BacktestConfig, decision_time, run_backtest
+from trader.backtest.engine import (
+    BacktestConfig,
+    decision_time,
+    run_backtest,
+    settings_snapshot,
+)
 from trader.backtest.ic import CrossSection, SignalIc, analyse, half_window_ics
 from trader.backtest.result import BacktestResult, Interval
 from trader.backtest.strategy import Decision, StrategyContext, orders_for_target_weights
@@ -54,9 +64,13 @@ from trader.data.store import connect, migrate
 from trader.observability.logging import configure_logging, get_logger
 from trader.research.data import ResearchData
 from trader.research.registry import (
+    DirtyTreeError,
     config_hash,
+    current_commit,
     family_deflated_sharpe,
+    is_clean_commit,
     record_trial,
+    require_clean_commit,
     store_deflated_sharpe,
 )
 from trader.schemas import SignalGate, Universe
@@ -68,7 +82,10 @@ log = get_logger(__name__)
 
 HORIZONS = (1, 5, 21)
 REPORT_ROOT = Path("reports/signals")
+IC_FAMILY = "signal_ic"
 GATE_FAMILY = "signal_gate"
+GATE_PREFIX = "gate:"  # strategy name of a gate backtest: gate:<signal>
+SIGNAL_SETTINGS = ("signal_",)  # settings prefixes the signal code reads
 
 
 class SignalReportConfig(BaseModel):
@@ -119,6 +136,9 @@ class SignalReport(BaseModel):
 
     config: dict[str, Any]
     trial_id: str
+    code_commit: str
+    data_fingerprint: str | None
+    reproducible: bool
     evaluated_at: datetime
     sample_dates: int
     results: tuple[SignalIc, ...]
@@ -332,25 +352,9 @@ def collect(
     return sections, backfilled
 
 
-# ---------------------------------------------------------------- report
-
-
-def run_signal_report(
-    conn: duckdb.DuckDBPyConnection,
-    cfg: SignalReportConfig,
-    *,
-    settings: Settings | None = None,
-    now: datetime | None = None,
-    code_commit: str | None = None,
-) -> SignalReport:
-    """Compute the IC report, run the gate backtests and store the gate results."""
-    s = settings or get_settings()
-    now = now or datetime.now(UTC)
-    if cfg.gate_horizon not in cfg.horizons:
-        raise ValueError("gate_horizon must be one of the horizons")
-    data = ResearchData(conn, settings=s)
-    sections, backfilled = collect(conn, data, cfg, s)
-    results = tuple(
+def analyse_all(sections: Sequence[CrossSection], cfg: SignalReportConfig) -> tuple[SignalIc, ...]:
+    """IC results for every signal in `cfg`."""
+    return tuple(
         analyse(
             sections,
             name,
@@ -361,14 +365,47 @@ def run_signal_report(
         )
         for name in cfg.signals
     )
-    record = cfg.record()
+
+
+def ic_metrics(results: Sequence[SignalIc]) -> dict[str, Any]:
+    """The metrics logged with an IC trial: signal -> horizon -> statistics."""
+    return {r.signal: {str(h): st.model_dump() for h, st in r.by_horizon.items()} for r in results}
+
+
+# ---------------------------------------------------------------- report
+
+
+def run_signal_report(
+    conn: duckdb.DuckDBPyConnection,
+    cfg: SignalReportConfig,
+    *,
+    settings: Settings | None = None,
+    now: datetime | None = None,
+    code_commit: str | None = None,
+    exploratory: bool = False,
+) -> SignalReport:
+    """Compute the IC report, run the gate backtests and store the gate results. The
+    report is marked reproducible only for a clean commit and a run that is not
+    `exploratory`."""
+    code_commit = code_commit or current_commit()
+    s = settings or get_settings()
+    now = now or datetime.now(UTC)
+    if cfg.gate_horizon not in cfg.horizons:
+        raise ValueError("gate_horizon must be one of the horizons")
+    data = ResearchData(conn, settings=s)
+    sections, backfilled = collect(conn, data, cfg, s)
+    results = analyse_all(sections, cfg)
+    record = {
+        **cfg.record(),
+        "settings": settings_snapshot(s, (*SIGNAL_SETTINGS, "universe_", "backtest_decision_")),
+    }
     trial = record_trial(
         conn,
         record,
-        {r.signal: {str(h): st.model_dump() for h, st in r.by_horizon.items()} for r in results},
+        ic_metrics(results),
         cfg.start,
         cfg.end,
-        family="signal_ic",
+        family=IC_FAMILY,
         n_obs=len(sections),
         code_commit=code_commit,
         now=now,
@@ -382,11 +419,12 @@ def run_signal_report(
             conn,
             TopNStrategy(conn, r.signal, cfg.gate_top_n, s),
             BacktestConfig(
-                strategy=f"gate:{r.signal}",
+                strategy=f"{GATE_PREFIX}{r.signal}",
                 params={"signal": r.signal, "top_n": cfg.gate_top_n, "rebalance": "monthly"},
                 start=cfg.start,
                 end=cfg.end,
                 family=GATE_FAMILY,
+                strategy_settings=SIGNAL_SETTINGS,
             ),
             data=data,
             settings=s,
@@ -448,6 +486,9 @@ def run_signal_report(
     return SignalReport(
         config=record,
         trial_id=trial.trial_id,
+        code_commit=trial.code_commit,
+        data_fingerprint=trial.data_fingerprint,
+        reproducible=is_clean_commit(trial.code_commit) and not exploratory,
         evaluated_at=now,
         sample_dates=len(sections),
         results=results,
@@ -526,6 +567,12 @@ def render_markdown(report: SignalReport) -> str:
         f"- Window: {cfg['start']} to {cfg['end']}, sampled every {cfg['step']} trading "
         f"days ({report.sample_dates} dates)",
         f"- Evaluated: {report.evaluated_at.isoformat()}; trial `{report.trial_id}`",
+        f"- Code: `{report.code_commit}`; data: `{report.data_fingerprint}`",
+        (
+            f"- Reproduce: `uv run trader-reproduce {report.trial_id}`"
+            if report.reproducible
+            else "- **Exploratory run: not reproducible.** Do not cite these results."
+        ),
         f"- Gate: Newey-West t >= {cfg['gate_min_tstat']} at {cfg['gate_horizon']} days, "
         "a positive mean IC in each half of the dates, and a positive net return and "
         f"alpha for the top {cfg['gate_top_n']} names, equal weight, monthly (ADR 0011)",
@@ -664,8 +711,20 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--step", type=int, help="trading days between samples")
     p.add_argument("--out", type=Path, help="output directory")
     p.add_argument("--db", type=Path, help="database path (default DUCKDB_PATH)")
+    p.add_argument(
+        "--exploratory",
+        action="store_true",
+        help="allow uncommitted code; the report is labelled as not reproducible",
+    )
     args = p.parse_args(argv)
     configure_logging()
+    commit = current_commit()
+    if not args.exploratory:
+        try:
+            require_clean_commit(commit)
+        except DirtyTreeError as exc:
+            print(f"Refused: {exc}", file=sys.stderr)
+            return 2
     s = get_settings()
     conn = connect(args.db)
     try:
@@ -675,7 +734,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             default_start, default_end = default_window(conn, s)
             start, end = start or default_start, end or default_end
         cfg = SignalReportConfig.from_settings(start, end, args.step, settings=s)
-        report = run_signal_report(conn, cfg, settings=s)
+        report = run_signal_report(
+            conn, cfg, settings=s, code_commit=commit, exploratory=args.exploratory
+        )
     finally:
         conn.close()
     out = args.out or REPORT_ROOT / report.evaluated_at.date().isoformat()

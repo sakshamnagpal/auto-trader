@@ -88,7 +88,10 @@ _ZERO = Decimal(0)
 class BacktestConfig(BaseModel):
     """One backtest run. `params` are the strategy's own parameters, recorded in the
     trial registry. `family` groups trials for the deflated Sharpe ratio (default: the
-    strategy name); it does not change the result, so it is not part of the config."""
+    strategy name); it does not change the result, so it is not part of the config.
+    `strategy_settings` lists prefixes of the settings the strategy reads, such as
+    `signal_`; their values are recorded, so the trial can be run again from its
+    config."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -99,6 +102,7 @@ class BacktestConfig(BaseModel):
     initial_capital: Decimal | None = Field(default=None, gt=0)
     seed: int = 0
     family: str | None = Field(default=None, min_length=1)
+    strategy_settings: tuple[str, ...] = ()
 
     @property
     def trial_family(self) -> str:
@@ -111,13 +115,9 @@ def decision_time(day: date, settings: Settings) -> datetime:
 
 def config_record(config: BacktestConfig, settings: Settings) -> dict[str, Any]:
     """The registry config: the run plus every setting that changes its result."""
-    keys = sorted(
-        k
-        for k in Settings.model_fields
-        if k.startswith(("backtest_", "cost_", "universe_", "bootstrap_"))
-        or k in ("market_proxy_ticker", "price_available_time", "confidence_level")
+    snapshot = settings_snapshot(
+        settings, ("backtest_", "cost_", "universe_", "bootstrap_", *config.strategy_settings)
     )
-    snapshot = {k: _plain(getattr(settings, k)) for k in keys}
     capital = config.initial_capital or settings.backtest_initial_capital_aud
     return {
         "engine_version": ENGINE_VERSION,
@@ -131,7 +131,29 @@ def config_record(config: BacktestConfig, settings: Settings) -> dict[str, Any]:
     }
 
 
+def settings_snapshot(settings: Settings, prefixes: tuple[str, ...]) -> dict[str, Any]:
+    """Settings that start with `prefixes`, plus the shared ones, as plain values. The
+    report settings `signal_ic_*` and `signal_gate_*` are left out: they are recorded
+    in the config or parameters of the runs that use them."""
+    keys = sorted(
+        k
+        for k in Settings.model_fields
+        if (k.startswith(prefixes) and not k.startswith(("signal_ic_", "signal_gate_")))
+        or k in ("market_proxy_ticker", "price_available_time", "confidence_level")
+    )
+    return {k: _plain(getattr(settings, k)) for k in keys}
+
+
+def trial_metrics(metrics: Metrics) -> dict[str, Any]:
+    """The metrics logged with a trial. The deflated Sharpe ratio has its own columns."""
+    return metrics.model_dump(
+        mode="json", exclude={"fill_by_bucket", "deflated_sharpe", "n_trials"}
+    )
+
+
 def _plain(value: Any) -> Any:
+    if isinstance(value, tuple):
+        return [_plain(v) for v in value]
     if isinstance(value, Decimal | date | time):
         return str(value)
     return value
@@ -880,7 +902,7 @@ def _finish(
     trial = record_trial(
         conn,
         record,
-        metrics.model_dump(mode="json", exclude={"fill_by_bucket", "deflated_sharpe", "n_trials"}),
+        trial_metrics(metrics),
         calendar[0],
         last,
         family=config.trial_family,
