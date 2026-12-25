@@ -133,12 +133,13 @@ def config_record(config: BacktestConfig, settings: Settings) -> dict[str, Any]:
 
 def settings_snapshot(settings: Settings, prefixes: tuple[str, ...]) -> dict[str, Any]:
     """Settings that start with `prefixes`, plus the shared ones, as plain values. The
-    report settings `signal_ic_*` and `signal_gate_*` are left out: they are recorded
-    in the config or parameters of the runs that use them."""
+    report settings `signal_ic_*` and `signal_gate_*` are left out unless a prefix names
+    them in full: they are recorded with the runs that use them."""
     keys = sorted(
         k
         for k in Settings.model_fields
         if (k.startswith(prefixes) and not k.startswith(("signal_ic_", "signal_gate_")))
+        or k in prefixes
         or k in ("market_proxy_ticker", "price_available_time", "confidence_level")
     )
     return {k: _plain(getattr(settings, k)) for k in keys}

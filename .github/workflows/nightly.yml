@@ -1,0 +1,31 @@
+name: Nightly baseline
+
+# Re-runs the baselines on the invented dataset in backtest/nightly and fails when a
+# metric moved. It uses no secrets and no market data.
+on:
+  schedule:
+    - cron: "0 16 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  baseline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - name: Install
+        run: uv sync --all-extras --frozen
+      - name: Check for metric drift
+        run: uv run trader-baseline-nightly --out nightly-report
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: baseline-report
+          path: nightly-report
+          if-no-files-found: ignore

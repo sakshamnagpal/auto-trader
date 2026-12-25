@@ -37,6 +37,7 @@ from trader.backtest.signal_report import (
     collect,
     ic_metrics,
 )
+from trader.backtest.strategies import build_strategy
 from trader.backtest.strategy import Strategy
 from trader.data.store import connect, migrate
 from trader.observability.logging import configure_logging
@@ -125,7 +126,10 @@ def _strategy(
     if name.startswith(GATE_PREFIX):
         params = config["params"]
         return TopNStrategy(conn, params["signal"], params["top_n"], settings)
-    raise NotReproducibleError(f"no way to rebuild strategy {name!r}")
+    try:
+        return build_strategy(conn, name, config["params"], settings)
+    except KeyError as exc:
+        raise NotReproducibleError(f"no way to rebuild strategy {name!r}") from exc
 
 
 def _run(

@@ -24,6 +24,8 @@ trader-signal-report = "trader.backtest.signal_report:main"
 trader-data-audit = "trader.data.audit:main"
 trader-price-correction = "trader.data.correct:main"
 trader-reproduce = "trader.backtest.reproduce:main"
+trader-baseline-report = "trader.backtest.baseline_report:main"
+trader-baseline-nightly = "trader.backtest.nightly:main"
 
 [project.optional-dependencies]
 dev = [
