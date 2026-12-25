@@ -1,0 +1,252 @@
+{
+  "start": "2017-12-01",
+  "end": "2025-11-30",
+  "evaluated_at": "2026-12-25T09:41:13.038101+00:00",
+  "code_commit": "5b3695ed2e90ef63c89ac72eb750dd957bb34acd",
+  "data_fingerprint": "v1:229c182bf0236a2f22c96aaa3b379645e493816f81d060826d8c37720fca8d26",
+  "reproducible": true,
+  "trials": {
+    "price_alpha": "dd1d8b7a-72fd-4214-a482-5c0dce372fae",
+    "naive_momentum": "ec6f6feb-aaa5-49c5-9a2e-851dc7e2a656",
+    "buy_and_hold": "9ee1cd65-deca-4c35-be7f-0aea1fad6778"
+  },
+  "metrics": {
+    "price_alpha": {
+      "days": 2022,
+      "years": 8.01984126984127,
+      "start_equity": "100000",
+      "end_equity": "224426.796896",
+      "total_return": 1.24426796896,
+      "cagr": 0.10605256700448118,
+      "volatility": 0.12500907375711884,
+      "sharpe": 0.8690680116198678,
+      "sharpe_ci": {
+        "low": 0.22960969515765556,
+        "high": 1.5496977063417783
+      },
+      "max_drawdown": 0.2272270167324395,
+      "benchmark_total_return": 0.9561862667636356,
+      "beta": 0.6636739508212594,
+      "alpha": 0.04563391827839327,
+      "alpha_tstat": 1.6989038495345812,
+      "alpha_ci": {
+        "low": -0.001583818906667115,
+        "high": 0.09257147281577766
+      },
+      "tracking_error": 0.09112952326902095,
+      "information_ratio": 0.15037939871157327,
+      "information_ratio_ci": {
+        "low": -0.47966703829995816,
+        "high": 0.7728428519935189
+      },
+      "turnover": 1.795522532466849,
+      "total_costs": "8776.11",
+      "cost_drag": 0.007239679616212677,
+      "round_trips": 321,
+      "hit_rate": 0.5514018691588785,
+      "win_loss_ratio": 1.6560738861619364,
+      "orders_sent": 552,
+      "orders_filled": 526,
+      "fill_rate": 0.9528985507246377,
+      "confidence_level": 0.95,
+      "bootstrap_samples": 2000
+    },
+    "naive_momentum": {
+      "days": 2022,
+      "years": 8.01984126984127,
+      "start_equity": "100000",
+      "end_equity": "156317.415773",
+      "total_return": 0.5631741577299998,
+      "cagr": 0.05728220695487529,
+      "volatility": 0.3186941212328022,
+      "sharpe": 0.3349636809468947,
+      "sharpe_ci": {
+        "low": -0.31896026196468835,
+        "high": 1.0438479645771934
+      },
+      "max_drawdown": 0.5686272615750971,
+      "benchmark_total_return": 0.9561862667636356,
+      "beta": 1.222345644892308,
+      "alpha": -0.009295342231757896,
+      "alpha_tstat": -0.10073582837793195,
+      "alpha_ci": {
+        "low": -0.16639006031389791,
+        "high": 0.15102765934455778
+      },
+      "tracking_error": 0.26315131355533933,
+      "information_ratio": 0.04489269513495335,
+      "information_ratio_ci": {
+        "low": -0.550972319312396,
+        "high": 0.6797179227375899
+      },
+      "turnover": 3.5811985501878176,
+      "total_costs": "18106.39",
+      "cost_drag": 0.02024600753591951,
+      "round_trips": 781,
+      "hit_rate": 0.5505761843790012,
+      "win_loss_ratio": 0.9609369779748321,
+      "orders_sent": 1359,
+      "orders_filled": 1195,
+      "fill_rate": 0.8793230316409124,
+      "confidence_level": 0.95,
+      "bootstrap_samples": 2000
+    },
+    "buy_and_hold": {
+      "days": 2022,
+      "years": 8.01984126984127,
+      "start_equity": "100000",
+      "end_equity": "190003.236753",
+      "total_return": 0.9000323675300002,
+      "cagr": 0.08332537856930622,
+      "volatility": 0.14492058899208016,
+      "sharpe": 0.625356203804698,
+      "sharpe_ci": {
+        "low": -0.11347588167435999,
+        "high": 1.4512387413767365
+      },
+      "max_drawdown": 0.3771116763285097,
+      "benchmark_total_return": 0.9561862667636356,
+      "beta": 0.8782797824581041,
+      "alpha": 0.007245404198581325,
+      "alpha_tstat": 0.33486996480720005,
+      "alpha_ci": {
+        "low": -0.027622445723020788,
+        "high": 0.044969934327112236
+      },
+      "tracking_error": 0.06385888357585365,
+      "information_ratio": -0.06749875074350102,
+      "information_ratio_ci": {
+        "low": -0.6179643569921658,
+        "high": 0.48582097679951214
+      },
+      "turnover": 0.04513255543074423,
+      "total_costs": "1447.07",
+      "cost_drag": 0.001339193286397751,
+      "round_trips": 0,
+      "hit_rate": null,
+      "win_loss_ratio": null,
+      "orders_sent": 214,
+      "orders_filled": 198,
+      "fill_rate": 0.9252336448598131,
+      "confidence_level": 0.95,
+      "bootstrap_samples": 2000
+    }
+  },
+  "comparisons": {
+    "price_alpha_vs_naive_momentum": {
+      "strategy": "price_alpha",
+      "reference": "naive_momentum",
+      "active_return": 0.00189043122026533,
+      "active_return_ci": {
+        "low": -0.17485464594033917,
+        "high": 0.1713082642433184
+      },
+      "tracking_error": 0.2688866725507417,
+      "information_ratio": 0.007030587281742593,
+      "information_ratio_ci": {
+        "low": -0.665993858916916,
+        "high": 0.6238207792744737
+      },
+      "beta": 0.22100503116020948,
+      "alpha": 0.08504888881969394,
+      "alpha_ci": {
+        "low": 0.021629965845314538,
+        "high": 0.14853851456248393
+      }
+    },
+    "price_alpha_vs_index": {
+      "strategy": "price_alpha",
+      "reference": "index",
+      "active_return": 0.013704002914068373,
+      "active_return_ci": {
+        "low": -0.04176148950741389,
+        "high": 0.07464760317713998
+      },
+      "tracking_error": 0.09112952326902106,
+      "information_ratio": 0.15037939871158054,
+      "information_ratio_ci": {
+        "low": -0.47966703829994933,
+        "high": 0.772842851993523
+      },
+      "beta": 0.6636739508212589,
+      "alpha": 0.04563391827839376,
+      "alpha_ci": {
+        "low": -0.0015838189066668111,
+        "high": 0.09257147281577803
+      }
+    },
+    "naive_momentum_vs_index": {
+      "strategy": "naive_momentum",
+      "reference": "index",
+      "active_return": 0.011813571693803045,
+      "active_return_ci": {
+        "low": -0.1453064537335151,
+        "high": 0.17386344944130674
+      },
+      "tracking_error": 0.26315131355533933,
+      "information_ratio": 0.04489269513495593,
+      "information_ratio_ci": {
+        "low": -0.5509723193123951,
+        "high": 0.679717922737593
+      },
+      "beta": 1.2223456448923076,
+      "alpha": -0.009295342231757008,
+      "alpha_ci": {
+        "low": -0.16639006031389722,
+        "high": 0.15102765934455917
+      }
+    },
+    "price_alpha_vs_buy_and_hold": {
+      "strategy": "price_alpha",
+      "reference": "buy_and_hold",
+      "active_return": 0.01801439777931249,
+      "active_return_ci": {
+        "low": -0.044305800604283505,
+        "high": 0.0853446739852062
+      },
+      "tracking_error": 0.09218195347730088,
+      "information_ratio": 0.19542217429519332,
+      "information_ratio_ci": {
+        "low": -0.5174408359581956,
+        "high": 0.9094606933740259
+      },
+      "beta": 0.6697401138970105,
+      "alpha": 0.04794485697153479,
+      "alpha_ci": {
+        "low": -0.003693015848696801,
+        "high": 0.09702261331284544
+      }
+    },
+    "naive_momentum_vs_buy_and_hold": {
+      "strategy": "naive_momentum",
+      "reference": "buy_and_hold",
+      "active_return": 0.016123966559047163,
+      "active_return_ci": {
+        "low": -0.13265326129761973,
+        "high": 0.1619253886904232
+      },
+      "tracking_error": 0.2377154257892741,
+      "information_ratio": 0.0678288609395524,
+      "information_ratio_ci": {
+        "low": -0.5540966396311671,
+        "high": 0.6927222558558593
+      },
+      "beta": 1.5726923233465804,
+      "alpha": -0.03577741454988504,
+      "alpha_ci": {
+        "low": -0.17908535146901675,
+        "high": 0.09737897932982269
+      }
+    }
+  },
+  "deflated_sharpe": {
+    "price_alpha": {
+      "value": 0.9465233170580253,
+      "n_trials": 6
+    },
+    "naive_momentum": {
+      "value": 0.5479742185806922,
+      "n_trials": 6
+    }
+  }
+}
