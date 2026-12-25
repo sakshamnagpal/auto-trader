@@ -291,10 +291,10 @@ def _verdict(c: Comparison) -> str:
     word = "more" if c.active_return > 0 else "less"
     if ci is None or ci.low <= 0 <= ci.high:
         return (
-            f"{a} returned {size} {word} than {b}, but the interval "
+            f"{a} averaged {size} {word} than {b}, but the interval "
             f"({_ci(ci, _pct)}) includes zero: this window does not show a real difference."
         )
-    return f"{a} returned {size} {word} than {b}, and the interval ({_ci(ci, _pct)}) excludes zero."
+    return f"{a} averaged {size} {word} than {b}, and the interval ({_ci(ci, _pct)}) excludes zero."
 
 
 def _first_order(r: BacktestResult) -> str:
@@ -315,6 +315,10 @@ def render_markdown(report: BaselineReport) -> str:
         *([] if report.reproducible else ["- **Exploratory run: not reproducible.**"]),
         "",
         _verdict(report.comparisons[0]),
+        "",
+        "That is the average daily difference, scaled to a year. Compounded, the returns were "
+        f"{_pct(runs[PRICE_ALPHA].metrics.cagr)} and {_pct(runs[NAIVE].metrics.cagr)} a year. The "
+        "two measures differ because large swings reduce a compounded return.",
         "",
         "![Growth](growth.svg)",
         "",
