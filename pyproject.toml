@@ -23,6 +23,7 @@ trader-news = "trader.data.ingest_news:main"
 trader-signal-report = "trader.backtest.signal_report:main"
 trader-data-audit = "trader.data.audit:main"
 trader-price-correction = "trader.data.correct:main"
+trader-reproduce = "trader.backtest.reproduce:main"
 
 [project.optional-dependencies]
 dev = [

@@ -15,6 +15,7 @@ from trader.data.migrations import (
     m0007_alpha_models,
     m0008_signal_gate_alpha,
     m0009_trial_deflated_sharpe,
+    m0010_trial_fingerprint,
 )
 from trader.data.migrations._base import Migration
 
@@ -28,6 +29,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     m0007_alpha_models.MIGRATION,
     m0008_signal_gate_alpha.MIGRATION,
     m0009_trial_deflated_sharpe.MIGRATION,
+    m0010_trial_fingerprint.MIGRATION,
 )
 
 __all__ = ["MIGRATIONS", "Migration"]

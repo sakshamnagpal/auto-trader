@@ -473,8 +473,10 @@ def test_default_window(conn: duckdb.DuckDBPyConnection) -> None:
 
 
 def test_command_writes_report(
-    conn: duckdb.DuckDBPyConnection, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    # the command would bind the logger to this test's captured output
+    monkeypatch.setattr("trader.backtest.signal_report.configure_logging", lambda: None)
     db = tmp_path / "t.duckdb"
     file_conn = connect(db)
     migrate(file_conn)
@@ -492,24 +494,42 @@ def test_command_writes_report(
     from config.settings import get_settings
 
     get_settings.cache_clear()
-    out = tmp_path / "report"
+    window = ["--start", "2024-04-01", "--end", "2024-06-28", "--step", "21"]
+
+    def run(out: Path, commit: str, *extra: str) -> int:
+        monkeypatch.setattr("trader.backtest.signal_report.current_commit", lambda: commit)
+        return main(["--db", str(db), *window, "--out", str(out), *extra])
+
+    def logged() -> int:
+        c = connect(db, read_only=True)
+        try:
+            return len(trials(c))
+        finally:
+            c.close()
+
+    clean, dirty = "a" * 40, "a" * 40 + "-dirty"
+    label = "Exploratory run: not reproducible"
     try:
-        code = main(
-            [
-                "--db",
-                str(db),
-                "--start",
-                "2024-04-01",
-                "--end",
-                "2024-06-28",
-                "--step",
-                "21",
-                "--out",
-                str(out),
-            ]
-        )
+        # an official report needs code that a commit identifies
+        for commit in (dirty, "unknown"):
+            assert run(tmp_path / "refused", commit) == 2
+            assert "--exploratory" in capsys.readouterr().err
+        assert not (tmp_path / "refused").exists() and logged() == 0
+
+        out = tmp_path / "official"
+        assert run(out, clean) == 0
+        assert logged() == 5
+        md = (out / "report.md").read_text()
+        assert label not in md and "trader-reproduce" in md and clean in md
+        assert (out / "gates.csv").read_text().count("\n") == 5  # header + 4 signals
+
+        # an exploratory run is allowed, logged and labelled
+        out = tmp_path / "exploratory"
+        assert run(out, dirty, "--exploratory") == 0
+        assert logged() == 10
+        md = (out / "report.md").read_text()
+        assert label in md and "trader-reproduce" not in md
+        assert run(tmp_path / "clean", clean, "--exploratory") == 0
+        assert label in (tmp_path / "clean" / "report.md").read_text()
     finally:
         get_settings.cache_clear()
-    assert code == 0
-    assert (out / "report.md").exists()
-    assert (out / "gates.csv").read_text().count("\n") == 5  # header + 4 signals

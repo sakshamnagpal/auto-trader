@@ -456,6 +456,13 @@ SR0 = sqrt(Var[SR_trials]) * ((1 - gamma) * Phi_inv(1 - 1/N) + gamma * Phi_inv(1
 
 `N` is the number of trials, `gamma` is the Euler-Mascheroni constant (about 0.5772), and `Var[SR_trials]` is the variance of Sharpe ratios across trials. Runs of an identical configuration count as one trial, with the Sharpe ratio of the latest run.
 
+**Traceability (issue #56).**
+
+- `uv run trader-signal-report` refuses to run unless `git` reports a clean work tree at a known commit. `--exploratory` runs anyway: its trials are logged, and its report is labelled as not reproducible. Any later command that writes a report from logged trials follows the same rule.
+- Each trial stores a data fingerprint (`trader.research.fingerprint`, migration 0010): a hash of prices, corporate actions, dividends, delistings, corrections, sectors and index membership up to the last day of its window. Row order and load bookkeeping do not matter. All sector rows count (ADR 0008). An action after the window rescales the stored adjusted prices, so it does change the fingerprint.
+- Each trial config records every setting its strategy reads. A new setting value is therefore a new trial.
+- `uv run trader-reproduce <trial_id>` rebuilds the trial from its config, runs it, and compares the metrics. Everything it writes is rolled back, so it is not a new trial. It exits 1 when a metric differs by more than `REPRODUCE_TOLERANCE`, and 2 when the trial cannot be reproduced: logged before this change, run from uncommitted code, or run on the holdout. It says when the commit or the fingerprint differs.
+
 ### 12.5 Fill analysis and calibration (FR-EVAL-10, FR-EVAL-11)
 
 - **Fill analysis:** fill rate by signal bucket. Forward 5-day and 21-day returns of filled versus unfilled orders. A large gap in favour of unfilled orders means the limit-price policy is selecting the wrong trades (adverse selection).

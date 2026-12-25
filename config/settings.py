@@ -169,6 +169,8 @@ class Settings(BaseSettings):
     bootstrap_samples: int = Field(default=2000, ge=100)
     bootstrap_mean_block: float = Field(default=21.0, ge=1)
     confidence_level: float = Field(default=0.95, gt=0, lt=1)
+    # trader-reproduce: largest absolute difference allowed in any metric (issue #56)
+    reproduce_tolerance: float = Field(default=1e-9, ge=0)
 
     # Data-quality gate (FR-DATA-5)
     # A recorded split explains a raw move only when close/prev x ratio is within

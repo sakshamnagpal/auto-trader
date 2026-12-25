@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import subprocess
 import uuid
 from collections.abc import Mapping, Sequence
@@ -22,6 +23,7 @@ from typing import Any
 import duckdb
 
 from config.settings import Settings, get_settings
+from trader.research.fingerprint import data_fingerprint
 from trader.research.stats import deflated_sharpe_from_returns
 from trader.schemas import HoldoutOpening, ResearchTrial
 
@@ -58,6 +60,24 @@ def current_commit(repo: Path = _REPO_ROOT) -> str:
     return f"{sha}-dirty" if dirty else sha
 
 
+class DirtyTreeError(RuntimeError):
+    """An official report was asked for from code that no commit identifies."""
+
+
+def is_clean_commit(commit: str) -> bool:
+    """True for a full commit hash without the `-dirty` suffix."""
+    return re.fullmatch(r"[0-9a-f]{40}", commit) is not None
+
+
+def require_clean_commit(commit: str) -> None:
+    """Refuse `commit` for an official report unless it identifies the code exactly."""
+    if not is_clean_commit(commit):
+        raise DirtyTreeError(
+            f"the code is at {commit!r}, so an official report could not be reproduced. "
+            "Commit or stash your changes, or run with --exploratory"
+        )
+
+
 def holdout_window(settings: Settings | None = None) -> tuple[date, date]:
     """(first, last) date of the holdout."""
     s = settings or get_settings()
@@ -84,7 +104,8 @@ def record_trial(
     now: datetime | None = None,
     settings: Settings | None = None,
 ) -> ResearchTrial:
-    """Log one research trial. `sharpe` is per-period over `n_obs` periods."""
+    """Log one research trial, with a fingerprint of the data it can read up to
+    `data_end`. `sharpe` is per-period over `n_obs` periods."""
     now = now or datetime.now(UTC)
     if now.tzinfo is None:
         raise ValueError("now must be timezone-aware")
@@ -115,11 +136,12 @@ def record_trial(
         metrics=dict(metrics),
         holdout_log_id=holdout_log_id,
         created_at=now,
+        data_fingerprint=data_fingerprint(conn, data_end),
     )
     conn.execute(
         "INSERT INTO research_trials (trial_id, family, config_hash, config, code_commit, "
-        "data_start, data_end, sharpe, n_obs, metrics, holdout_log_id, created_at) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "data_start, data_end, sharpe, n_obs, metrics, holdout_log_id, created_at, "
+        "data_fingerprint) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         [
             trial.trial_id,
             trial.family,
@@ -133,6 +155,7 @@ def record_trial(
             canonical_json(trial.metrics),
             trial.holdout_log_id,
             trial.created_at,
+            trial.data_fingerprint,
         ],
     )
     return trial
@@ -142,7 +165,8 @@ def trials(conn: duckdb.DuckDBPyConnection, family: str | None = None) -> list[R
     """Logged trials, oldest first, optionally for one family."""
     rows = conn.execute(
         "SELECT trial_id, family, config_hash, config, code_commit, data_start, data_end, "
-        "sharpe, n_obs, metrics, holdout_log_id, created_at, deflated_sharpe, n_trials "
+        "sharpe, n_obs, metrics, holdout_log_id, created_at, deflated_sharpe, n_trials, "
+        "data_fingerprint "
         "FROM research_trials "
         "WHERE ? IS NULL OR family = ? ORDER BY created_at, trial_id",
         [family, family],
@@ -163,6 +187,7 @@ def trials(conn: duckdb.DuckDBPyConnection, family: str | None = None) -> list[R
             created_at=r[11],
             deflated_sharpe=r[12],
             n_trials=r[13],
+            data_fingerprint=r[14],
         )
         for r in rows
     ]
