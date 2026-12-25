@@ -526,6 +526,13 @@ def test_every_run_writes_a_trial_row(conn: duckdb.DuckDBPyConnection) -> None:
     assert rows[0].n_obs == len(WINDOW) - 1 and rows[0].sharpe is not None
     assert first.metrics.n_trials == 1 and second.metrics.n_trials == 2
     assert second.metrics.deflated_sharpe is not None
+    # stored with the trial, and equal to what the run reported
+    for result in (first, second):
+        row = by_id[result.trial_id]
+        assert row.deflated_sharpe == result.metrics.deflated_sharpe
+        assert row.n_trials == result.metrics.n_trials
+        assert "deflated_sharpe" not in row.metrics and "n_trials" not in row.metrics
+    assert _buy_and_hold(conn).metrics.n_trials == 2  # an identical config is not a new trial
 
 
 def test_write_result(conn: duckdb.DuckDBPyConnection, tmp_path: Path) -> None:

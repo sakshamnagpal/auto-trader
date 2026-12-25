@@ -25,6 +25,8 @@ from trader.backtest.ic import (
     summarise,
 )
 from trader.backtest.signal_report import (
+    GATE_FAMILY,
+    DeflatedSharpe,
     SignalReportConfig,
     collect,
     default_window,
@@ -394,14 +396,21 @@ def test_report_end_to_end(conn: duckdb.DuckDBPyConnection, tmp_path: Path) -> N
         points = next(r for r in report.results if r.signal == g.signal).series
         assert (g.mean_ic_first_half, g.mean_ic_second_half) == half_window_ics(points, 21)
         # the stored alpha is the one the gate backtest logged
-        logged = trials(conn, f"gate:{g.signal}")[0].metrics
+        logged = next(
+            t for t in trials(conn, GATE_FAMILY) if t.trial_id == g.backtest_trial_id
+        ).metrics
         assert logged["alpha"] == pytest.approx(g.alpha)
         assert report.alpha_intervals[g.signal] is not None
 
-    # trial registry: the IC run plus one backtest per signal
+    # trial registry: the IC run plus one backtest per signal, in one family
     assert len(trials(conn, "signal_ic")) == 1
+    pooled = {t.config["params"]["signal"]: t for t in trials(conn, GATE_FAMILY)}
+    assert set(pooled) == ranking and len(trials(conn, GATE_FAMILY)) == 4
     for name in ranking:
-        assert len(trials(conn, f"gate:{name}")) == 1
+        assert pooled[name].n_trials == 4
+        assert report.deflated_sharpes[name] == DeflatedSharpe(
+            value=pooled[name].deflated_sharpe, n_trials=4
+        )
 
     paths = write_report(report, tmp_path / "out")
     assert {p.name for p in paths} == {
@@ -426,10 +435,28 @@ def test_report_end_to_end(conn: duckdb.DuckDBPyConnection, tmp_path: Path) -> N
     ):
         assert md.count(label) == 4  # one row per signal
     assert md.count("95% interval") == 4
+    assert "| Signal | Deflated Sharpe | Trials |" in md
     assert "—" not in md
     summary = json.loads((tmp_path / "out" / "summary.json").read_text())
     assert summary["trial_id"] == report.trial_id and len(summary["gates"]) == 4
     assert render_markdown(report) == md
+
+
+def test_deflated_sharpe_ignores_signal_order_and_repeats(
+    conn: duckdb.DuckDBPyConnection,
+) -> None:
+    names = ("low_vol", "rev_5d", "mom_12_1")
+    first = run_signal_report(conn, cfg(signals=names), settings=S, now=NOW, code_commit="a")
+    again = run_signal_report(
+        conn,
+        cfg(signals=names[::-1]),
+        settings=S,
+        now=NOW + timedelta(days=1),
+        code_commit="a",
+    )
+    assert first.deflated_sharpes == again.deflated_sharpes
+    assert {d.n_trials for d in again.deflated_sharpes.values() if d} == {3}
+    assert len(trials(conn, GATE_FAMILY)) == 6
 
 
 def test_holdout_is_refused(conn: duckdb.DuckDBPyConnection) -> None:
