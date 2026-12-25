@@ -402,6 +402,27 @@ def test_split_rescales_holding_and_cancels_open_orders(conn: duckdb.DuckDBPyCon
     assert result.orders[1].outcome is OrderOutcome.CANCELLED
 
 
+def test_same_day_dividend_is_paid_on_shares_held_before_the_split(
+    conn: duckdb.DuckDBPyConnection,
+) -> None:
+    """A capital return with a consolidation (SUN 2025-02-17, issue #54) is declared per
+    pre-consolidation share, so 1000 shares earn 1000 x 0.50 although 500 remain."""
+    strategy = {D0: [("AAA", Side.BUY, 1000, "20.00")]}
+    conn.execute(
+        "INSERT INTO corporate_actions VALUES ('AAA', ?, 'split', 0.5, 'test', ?, ?)",
+        [D3, available(D3) - timedelta(days=30), NOW],
+    )
+    without = run(conn, Scripted(strategy))
+    conn.execute(
+        "INSERT INTO dividends VALUES ('AAA', ?, NULL, 0.50, 'AUD', NULL, 'test', ?, ?, NULL)",
+        [D3, available(D3) - timedelta(days=30), NOW],
+    )
+    strat = Scripted(strategy)
+    paid = run(conn, strat)
+    assert strat.seen[3].quantity("AAA") == 500
+    assert paid.equity[3].cash - without.equity[3].cash == D("500.00")
+
+
 # ---------------------------------------------------------------- delistings
 
 
