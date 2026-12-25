@@ -433,11 +433,29 @@ issues:
       - [ ] The 294 `adjusted_move` findings in the universe are sampled, and any pattern of vendor errors is listed here
       - [ ] The audit is run again and the remaining findings are explained
 
+  - key: M2-17
+    title: "Dividends not rescaled with prices after demergers"
+    milestone: "M2 Quant baseline"
+    labels: ["needs-human", "type:feature", "area:data"]
+    depends_on: ["M2-11"]
+    body: |
+      Yahoo rescales old prices when a company demerges a business, but leaves earlier dividends as paid. `prices_adj` then shows a false gain on each earlier ex-date. TAH and WES were fixed under M2-15. GNC, WOW, AMC, BXB, MQG, ILU, JMS and BHP are also affected.
+
+      Owner decision (2026-12-25): scale the dividends to match Yahoo's prices, through `price_corrections`. As-traded prices are not restored.
+
+      **Acceptance criteria**
+      - [ ] The audit has a check for dividends on a different scale from their prices
+      - [ ] The fix is recorded as corrections, and re-ingesting does not undo it or apply it twice
+      - [ ] Rights issues are left unchanged
+      - [ ] Each demerger-day return is checked against the value of the demerged shares
+      - [ ] Tests on synthetic data: a demerger, a rights issue, both together, and a foreign-currency dividend
+      - [ ] The audit is run again and the remaining findings are explained
+
   - key: M2-12
     title: "Signal gate: require positive alpha and a positive IC in both halves"
     milestone: "M2 Quant baseline"
     labels: ["agent-ready", "type:feature", "area:signals"]
-    depends_on: ["M2-8", "M2-15"]
+    depends_on: ["M2-8", "M2-15", "M2-17"]
     body: |
       Implement ADR 0011 (FR-SIG-8 and design section 10.5 as amended by A4).
 

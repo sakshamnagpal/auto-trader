@@ -20,6 +20,10 @@ Checks:
 - `sub_cent`: a raw close below A$0.01.
 - `stale_run`: identical closes with zero volume for more than
   QUALITY_STALE_REPEAT_DAYS bars.
+- `unscaled_dividends`: dividends still in round, as-paid amounts inside an `off_grid`
+  run, so prices were rescaled for a demerger and dividends were not (issue #67). It
+  cannot see amounts that were never round (paid in a foreign currency) or that were
+  also rescaled for a rights issue.
 
 Fix findings by recording a correction (`trader-price-correction`), not by editing
 the vendor cache.
@@ -50,6 +54,12 @@ REPORT_ROOT = Path("reports/data_audit")
 SUB_CENT = Decimal("0.01")
 FRACTIONAL_LOW = Decimal("0.8")
 OFF_GRID_MAX_GAP = 5
+# Declared dividends are usually multiples of 0.05 cents. A run is flagged when it has at
+# least MIN_DIVIDENDS and AS_PAID_SHARE or more of the amounts are still round. A rescaled
+# amount looks round about 4% of the time, so 60% is far above chance.
+DIVIDEND_STEP = Decimal("0.0005")
+MIN_DIVIDENDS = 3
+AS_PAID_SHARE = 0.6
 
 
 class Severity(StrEnum):
@@ -80,6 +90,13 @@ def on_grid(price: Decimal) -> bool:
     step = price_step(price)
     remainder = price % step
     return min(remainder, step - remainder) <= step / 100
+
+
+def is_round_amount(amount: Decimal) -> bool:
+    """Whether a dividend is a multiple of DIVIDEND_STEP, allowing 2% of a step for the
+    six-decimal rounding of stored amounts."""
+    remainder = amount % DIVIDEND_STEP
+    return min(remainder, DIVIDEND_STEP - remainder) <= DIVIDEND_STEP / 50
 
 
 @dataclass(frozen=True)
@@ -135,6 +152,14 @@ def run_audit(
     ).fetchall():
         splits.setdefault(t, []).append((d, r))
 
+    dividends: dict[str, list[tuple[date, Decimal]]] = {}
+    for t, d, amount in conn.execute(
+        "SELECT ticker, ex_date, amount FROM dividends "
+        "WHERE ? IS NULL OR list_contains(?, ticker) ORDER BY ticker, ex_date",
+        [None if tickers is None else list(tickers)] * 2,
+    ).fetchall():
+        dividends.setdefault(t, []).append((d, amount))
+
     findings: list[Finding] = []
     for ticker, bars in raw.items():
         days = [b.day for b in bars]
@@ -152,6 +177,20 @@ def run_audit(
                     f"{n} closes off the ASX price grid: likely silent vendor rescaling",
                 )
             )
+            paid = [(d, a) for d, a in dividends.get(ticker, []) if start < d <= end]
+            as_paid = sum(is_round_amount(a) for _, a in paid)
+            if len(paid) >= MIN_DIVIDENDS and as_paid >= AS_PAID_SHARE * len(paid):
+                findings.append(
+                    Finding(
+                        ticker,
+                        paid[0][0],
+                        paid[-1][0],
+                        "unscaled_dividends",
+                        Severity.HIGH,
+                        f"{as_paid} of {len(paid)} dividends are as paid while prices are "
+                        f"rescaled until {end}: likely a demerger",
+                    )
+                )
         for start, end, n in _runs(days, [b.close < SUB_CENT for b in bars]):
             findings.append(
                 Finding(ticker, start, end, "sub_cent", Severity.LOW, f"{n} closes below A$0.01")
