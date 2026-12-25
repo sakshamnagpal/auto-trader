@@ -201,9 +201,11 @@ class ResearchTrial(Contract):
 
 
 class SignalGate(Contract):
-    """One signal gate evaluation (FR-SIG-8, design 10.5). `passed` needs a rank IC
-    t-statistic of at least the threshold at `horizon_days` and a positive net
-    return in the signal's standalone backtest."""
+    """One signal gate evaluation (FR-SIG-8, design 10.5, ADR 0011). `passed` needs a
+    rank IC t-statistic of at least the threshold at `horizon_days`, a positive mean
+    IC in each half of the sample dates, and a positive net return and annualised
+    alpha in the signal's standalone backtest. Rows evaluated before ADR 0011 have
+    no alpha or half-window ICs and keep their original result."""
 
     gate_id: str
     signal: str = Field(min_length=1)
@@ -218,6 +220,10 @@ class SignalGate(Contract):
     backtest_trial_id: str | None = None
     passed: bool
     config_hash: str
+    alpha: float | None = None  # annualised, after costs
+    alpha_tstat: float | None = None
+    mean_ic_first_half: float | None = None
+    mean_ic_second_half: float | None = None
 
 
 class HoldoutOpening(Contract):

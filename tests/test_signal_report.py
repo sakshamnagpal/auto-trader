@@ -16,7 +16,9 @@ import pytest
 from config.settings import Settings
 from trader.backtest.ic import (
     CrossSection,
+    IcPoint,
     analyse,
+    half_window_ics,
     nw_lags,
     rank_ic,
     signal_turnover,
@@ -26,12 +28,15 @@ from trader.backtest.signal_report import (
     SignalReportConfig,
     collect,
     default_window,
+    gate_checks,
+    gate_conditions,
     main,
     passes_gate,
     render_markdown,
     run_signal_report,
     write_report,
 )
+from trader.data.migrations import MIGRATIONS
 from trader.data.signal_gates import gate_history, latest_gate, record_gate
 from trader.data.store import connect, migrate
 from trader.research.data import ResearchData
@@ -141,12 +146,60 @@ def test_analyse_by_horizon_year_and_sector() -> None:
     assert res.turnover == pytest.approx(0.0)
 
 
-def test_gate_rule() -> None:
-    assert passes_gate(2.0, 0.01, 2.0)
-    assert not passes_gate(1.99, 0.5, 2.0)
-    assert not passes_gate(3.0, 0.0, 2.0)
-    assert not passes_gate(None, 0.1, 2.0)
-    assert not passes_gate(3.0, None, 2.0)
+PASSING: dict[str, float | None] = {
+    "ic_tstat": 2.0,
+    "net_return": 0.01,
+    "alpha": 0.001,
+    "mean_ic_first_half": 0.001,
+    "mean_ic_second_half": 0.001,
+}
+
+
+def test_gate_passes_when_every_condition_holds() -> None:
+    assert passes_gate(**PASSING, min_tstat=2.0)
+
+
+@pytest.mark.parametrize(
+    ("name", "bad"),
+    [
+        ("ic_tstat", 1.99),
+        ("net_return", 0.0),
+        ("alpha", 0.0),
+        ("alpha", -0.01),
+        ("mean_ic_first_half", 0.0),
+        ("mean_ic_second_half", -0.001),
+        *((name, value) for name in PASSING for value in (None, math.nan)),
+    ],
+)
+def test_each_condition_fails_the_gate_on_its_own(name: str, bad: float | None) -> None:
+    values = {**PASSING, name: bad}
+    assert not passes_gate(**values, min_tstat=2.0)
+    conditions = gate_conditions(**values, min_tstat=2.0)
+    assert [k for k, ok in conditions.items() if not ok] == [name]
+
+
+def _points(ics: list[float], horizon: int = 21) -> list[IcPoint]:
+    first = date(2024, 1, 1)
+    return [
+        IcPoint(day=first + timedelta(days=i), horizon=horizon, ic=v) for i, v in enumerate(ics)
+    ]
+
+
+def test_half_window_ics_split_the_dates_at_the_midpoint() -> None:
+    assert half_window_ics(_points([0.1, 0.3, -0.2, -0.4]), 21) == pytest.approx((0.2, -0.3))
+    # odd count: the extra date goes to the second half
+    assert half_window_ics(_points([0.1, 0.2, 0.6]), 21) == pytest.approx((0.1, 0.4))
+
+
+def test_half_window_ics_use_date_order_and_one_horizon() -> None:
+    points = _points([0.1, 0.3, -0.2, -0.4])
+    mixed = [*reversed(points), *_points([9.0, 9.0], horizon=5)]
+    assert half_window_ics(mixed, 21) == pytest.approx((0.2, -0.3))
+
+
+def test_half_window_ics_are_missing_without_dates() -> None:
+    assert half_window_ics([], 21) == (None, None)
+    assert half_window_ics(_points([0.5]), 21) == (None, 0.5)
 
 
 # ---------------------------------------------------------------- gate storage
@@ -192,6 +245,37 @@ def test_gate_results_are_stored_with_their_date(empty: duckdb.DuckDBPyConnectio
     assert latest_gate(empty, "low_vol", NOW) is None
     with pytest.raises(ValueError):
         latest_gate(empty, "mom_12_1", datetime(2026, 1, 1))  # noqa: DTZ001
+
+
+def test_gate_values_round_trip(empty: duckdb.DuckDBPyConnection) -> None:
+    gate = _gate("low_vol", NOW, True).model_copy(
+        update={
+            "alpha": 0.03,
+            "alpha_tstat": 1.27,
+            "mean_ic_first_half": 0.02,
+            "mean_ic_second_half": 0.05,
+        }
+    )
+    record_gate(empty, gate)
+    assert gate_history(empty) == [gate]
+
+
+def test_rows_from_before_the_new_conditions_still_load() -> None:
+    c = connect(Path(":memory:"))
+    try:
+        migrate(c, MIGRATIONS[:7])
+        c.execute(
+            "INSERT INTO signal_gates VALUES ('old', 'low_vol', ?, '2014-12-01', "
+            "'2025-11-30', 21, 0.04, 2.86, 2700, 1.82, 't', TRUE, 'h')",
+            [NOW],
+        )
+        migrate(c)
+        old = latest_gate(c, "low_vol", NOW)
+    finally:
+        c.close()
+    assert old is not None and old.passed and old.ic_tstat == 2.86
+    assert old.alpha is None and old.alpha_tstat is None
+    assert old.mean_ic_first_half is None and old.mean_ic_second_half is None
 
 
 # ---------------------------------------------------------------- end to end
@@ -304,8 +388,15 @@ def test_report_end_to_end(conn: duckdb.DuckDBPyConnection, tmp_path: Path) -> N
     assert {g.signal for g in stored} == ranking
     assert all(g.evaluated_at == NOW and g.horizon_days == 21 for g in stored)
     for g in stored:
-        assert g.passed == passes_gate(g.ic_tstat, g.backtest_net_return, 2.0)
+        assert g.passed == all(gate_checks(g, 2.0).values())
         assert g.backtest_trial_id is not None
+        assert g.alpha is not None and g.alpha_tstat is not None
+        points = next(r for r in report.results if r.signal == g.signal).series
+        assert (g.mean_ic_first_half, g.mean_ic_second_half) == half_window_ics(points, 21)
+        # the stored alpha is the one the gate backtest logged
+        logged = trials(conn, f"gate:{g.signal}")[0].metrics
+        assert logged["alpha"] == pytest.approx(g.alpha)
+        assert report.alpha_intervals[g.signal] is not None
 
     # trial registry: the IC run plus one backtest per signal
     assert len(trials(conn, "signal_ic")) == 1
@@ -325,6 +416,16 @@ def test_report_end_to_end(conn: duckdb.DuckDBPyConnection, tmp_path: Path) -> N
     md = (tmp_path / "out" / "report.md").read_text()
     assert any("ADR 0010" in c and "upper bounds" in c for c in report.caveats)
     assert "## Gate (FR-SIG-8)" in md and "`rev_5d`" in md and "Rank IC by sector" in md
+    assert "| Signal | Condition | Value | Needed | Result |" in md
+    for label in (
+        "21-day rank IC, Newey-West t",
+        "Net return after costs",
+        "Annualised alpha after costs",
+        "Mean IC, first half",
+        "Mean IC, second half",
+    ):
+        assert md.count(label) == 4  # one row per signal
+    assert md.count("95% interval") == 4
     assert "—" not in md
     summary = json.loads((tmp_path / "out" / "summary.json").read_text())
     assert summary["trial_id"] == report.trial_id and len(summary["gates"]) == 4
