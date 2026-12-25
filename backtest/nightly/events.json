@@ -1,0 +1,350 @@
+{
+ "splits": [
+  {
+   "ticker": "S03",
+   "ex_date": "2022-11-14",
+   "ratio": "4"
+  }
+ ],
+ "dividends": [
+  {
+   "ticker": "S00",
+   "ex_date": "2021-03-01",
+   "amount": "0.129"
+  },
+  {
+   "ticker": "S00",
+   "ex_date": "2021-09-01",
+   "amount": "0.092"
+  },
+  {
+   "ticker": "S00",
+   "ex_date": "2022-03-01",
+   "amount": "0.07"
+  },
+  {
+   "ticker": "S00",
+   "ex_date": "2022-09-01",
+   "amount": "0.065"
+  },
+  {
+   "ticker": "S00",
+   "ex_date": "2023-03-01",
+   "amount": "0.059"
+  },
+  {
+   "ticker": "S00",
+   "ex_date": "2023-09-01",
+   "amount": "0.049"
+  },
+  {
+   "ticker": "S03",
+   "ex_date": "2021-03-01",
+   "amount": "0.151"
+  },
+  {
+   "ticker": "S03",
+   "ex_date": "2021-09-01",
+   "amount": "0.27"
+  },
+  {
+   "ticker": "S03",
+   "ex_date": "2022-03-01",
+   "amount": "0.299"
+  },
+  {
+   "ticker": "S03",
+   "ex_date": "2022-09-01",
+   "amount": "0.41"
+  },
+  {
+   "ticker": "S03",
+   "ex_date": "2023-03-01",
+   "amount": "0.133"
+  },
+  {
+   "ticker": "S03",
+   "ex_date": "2023-09-01",
+   "amount": "0.224"
+  },
+  {
+   "ticker": "S06",
+   "ex_date": "2021-03-01",
+   "amount": "0.06"
+  },
+  {
+   "ticker": "S06",
+   "ex_date": "2021-09-01",
+   "amount": "0.073"
+  },
+  {
+   "ticker": "S06",
+   "ex_date": "2022-03-01",
+   "amount": "0.079"
+  },
+  {
+   "ticker": "S06",
+   "ex_date": "2022-09-01",
+   "amount": "0.091"
+  },
+  {
+   "ticker": "S06",
+   "ex_date": "2023-03-01",
+   "amount": "0.091"
+  },
+  {
+   "ticker": "S06",
+   "ex_date": "2023-09-01",
+   "amount": "0.104"
+  },
+  {
+   "ticker": "S09",
+   "ex_date": "2021-03-01",
+   "amount": "0.557"
+  },
+  {
+   "ticker": "S09",
+   "ex_date": "2021-09-01",
+   "amount": "0.694"
+  },
+  {
+   "ticker": "S09",
+   "ex_date": "2022-03-01",
+   "amount": "0.889"
+  },
+  {
+   "ticker": "S09",
+   "ex_date": "2022-09-01",
+   "amount": "1.393"
+  },
+  {
+   "ticker": "S09",
+   "ex_date": "2023-03-01",
+   "amount": "1.561"
+  },
+  {
+   "ticker": "S09",
+   "ex_date": "2023-09-01",
+   "amount": "2.405"
+  },
+  {
+   "ticker": "S12",
+   "ex_date": "2021-03-01",
+   "amount": "0.631"
+  },
+  {
+   "ticker": "S12",
+   "ex_date": "2021-09-01",
+   "amount": "0.79"
+  },
+  {
+   "ticker": "S12",
+   "ex_date": "2022-03-01",
+   "amount": "0.931"
+  },
+  {
+   "ticker": "S12",
+   "ex_date": "2022-09-01",
+   "amount": "1.044"
+  },
+  {
+   "ticker": "S12",
+   "ex_date": "2023-03-01",
+   "amount": "1.126"
+  },
+  {
+   "ticker": "S12",
+   "ex_date": "2023-09-01",
+   "amount": "0.978"
+  },
+  {
+   "ticker": "S15",
+   "ex_date": "2021-03-01",
+   "amount": "0.222"
+  },
+  {
+   "ticker": "S15",
+   "ex_date": "2021-09-01",
+   "amount": "0.326"
+  },
+  {
+   "ticker": "S15",
+   "ex_date": "2022-03-01",
+   "amount": "0.328"
+  },
+  {
+   "ticker": "S15",
+   "ex_date": "2022-09-01",
+   "amount": "0.386"
+  },
+  {
+   "ticker": "S15",
+   "ex_date": "2023-03-01",
+   "amount": "0.457"
+  },
+  {
+   "ticker": "S15",
+   "ex_date": "2023-09-01",
+   "amount": "0.555"
+  },
+  {
+   "ticker": "S18",
+   "ex_date": "2021-03-01",
+   "amount": "0.066"
+  },
+  {
+   "ticker": "S18",
+   "ex_date": "2021-09-01",
+   "amount": "0.108"
+  },
+  {
+   "ticker": "S18",
+   "ex_date": "2022-03-01",
+   "amount": "0.141"
+  },
+  {
+   "ticker": "S18",
+   "ex_date": "2022-09-01",
+   "amount": "0.175"
+  },
+  {
+   "ticker": "S18",
+   "ex_date": "2023-03-01",
+   "amount": "0.221"
+  },
+  {
+   "ticker": "S18",
+   "ex_date": "2023-09-01",
+   "amount": "0.351"
+  },
+  {
+   "ticker": "S21",
+   "ex_date": "2021-03-01",
+   "amount": "0.71"
+  },
+  {
+   "ticker": "S21",
+   "ex_date": "2021-09-01",
+   "amount": "0.943"
+  },
+  {
+   "ticker": "S21",
+   "ex_date": "2022-03-01",
+   "amount": "0.91"
+  },
+  {
+   "ticker": "S21",
+   "ex_date": "2022-09-01",
+   "amount": "0.844"
+  },
+  {
+   "ticker": "S21",
+   "ex_date": "2023-03-01",
+   "amount": "0.782"
+  },
+  {
+   "ticker": "S21",
+   "ex_date": "2023-09-01",
+   "amount": "0.856"
+  },
+  {
+   "ticker": "S24",
+   "ex_date": "2021-03-01",
+   "amount": "0.362"
+  },
+  {
+   "ticker": "S24",
+   "ex_date": "2021-09-01",
+   "amount": "0.273"
+  },
+  {
+   "ticker": "S24",
+   "ex_date": "2022-03-01",
+   "amount": "0.227"
+  },
+  {
+   "ticker": "S24",
+   "ex_date": "2022-09-01",
+   "amount": "0.224"
+  },
+  {
+   "ticker": "S24",
+   "ex_date": "2023-03-01",
+   "amount": "0.195"
+  },
+  {
+   "ticker": "S24",
+   "ex_date": "2023-09-01",
+   "amount": "0.131"
+  },
+  {
+   "ticker": "S27",
+   "ex_date": "2021-03-01",
+   "amount": "0.147"
+  },
+  {
+   "ticker": "S27",
+   "ex_date": "2021-09-01",
+   "amount": "0.205"
+  },
+  {
+   "ticker": "S27",
+   "ex_date": "2022-03-01",
+   "amount": "0.219"
+  },
+  {
+   "ticker": "S27",
+   "ex_date": "2022-09-01",
+   "amount": "0.301"
+  },
+  {
+   "ticker": "S27",
+   "ex_date": "2023-03-01",
+   "amount": "0.294"
+  },
+  {
+   "ticker": "S27",
+   "ex_date": "2023-09-01",
+   "amount": "0.432"
+  }
+ ],
+ "delistings": [
+  {
+   "ticker": "S07",
+   "delisted_on": "2023-03-15",
+   "final_return": "0.05"
+  }
+ ],
+ "sectors": {
+  "S00": "Materials",
+  "S01": "Banks",
+  "S02": "Energy",
+  "S03": "Software & Services",
+  "S04": "Utilities",
+  "S05": "Materials",
+  "S06": "Banks",
+  "S07": "Energy",
+  "S08": "Software & Services",
+  "S09": "Utilities",
+  "S10": "Materials",
+  "S11": "Banks",
+  "S12": "Energy",
+  "S13": "Software & Services",
+  "S14": "Utilities",
+  "S15": "Materials",
+  "S16": "Banks",
+  "S17": "Energy",
+  "S18": "Software & Services",
+  "S19": "Utilities",
+  "S20": "Materials",
+  "S21": "Banks",
+  "S22": "Energy",
+  "S23": "Software & Services",
+  "S24": "Utilities",
+  "S25": "Materials",
+  "S26": "Banks",
+  "S27": "Energy",
+  "S28": "Software & Services",
+  "S29": "Utilities"
+ }
+}

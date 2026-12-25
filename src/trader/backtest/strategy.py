@@ -130,3 +130,70 @@ def orders_for_target_weights(
         )
         (buys if side is Side.BUY else sells).append(proposal)
     return sells + buys
+
+
+@dataclass
+class TargetRebalancer:
+    """Trades towards target weights over several days, until the next target is set.
+
+    Sale proceeds settle after two trading days, so a full rebalance cannot fund all
+    its buys on the first day. Each day:
+
+    - unfinished sells are sent again at a new limit;
+    - unfinished buys are sent in the order of `targets` (strongest first), as far as
+      settled cash goes. The rest wait for the next day.
+
+    An order is finished when the holding reached the quantity asked for, or when what
+    is left is below BACKTEST_MIN_ORDER_AUD. Finished tickers are left alone, so price
+    drift between rebalances causes no trades.
+    """
+
+    settings: Settings
+    signal_ids: tuple[str, ...]
+    _targets: dict[str, Decimal] = field(default_factory=dict, init=False)
+    _open: dict[str, tuple[Side, int]] = field(default_factory=dict, init=False)
+
+    def start(self, ctx: StrategyContext, targets: Mapping[str, Decimal]) -> Decision:
+        """Set new targets, listed strongest first, and send the first orders."""
+        self._targets = dict(targets)
+        return self._send(ctx, self._orders(ctx))
+
+    def resume(self, ctx: StrategyContext) -> Decision:
+        """Send what is still unfinished from the last `start`."""
+        left = {
+            t: side
+            for t, (side, goal) in self._open.items()
+            if (ctx.quantity(t) < goal if side is Side.BUY else ctx.quantity(t) > goal)
+        }
+        if not left:
+            self._open = {}
+            return Decision()
+        return self._send(ctx, [p for p in self._orders(ctx) if left.get(p.ticker) is p.side])
+
+    def _orders(self, ctx: StrategyContext) -> list[OrderProposal]:
+        return orders_for_target_weights(
+            ctx, self._targets, signal_ids=self.signal_ids, settings=self.settings
+        )
+
+    def _send(self, ctx: StrategyContext, orders: Sequence[OrderProposal]) -> Decision:
+        self._open = {
+            p.ticker: (
+                p.side,
+                ctx.quantity(p.ticker) + (p.quantity if p.side is Side.BUY else -p.quantity),
+            )
+            for p in orders
+        }
+        rank = {t: i for i, t in enumerate(self._targets)}
+        send = [p for p in orders if p.side is Side.SELL]
+        cash = ctx.settled_cash
+        for p in sorted((p for p in orders if p.side is Side.BUY), key=lambda p: rank[p.ticker]):
+            quantity = min(p.quantity, math.floor(cash / p.limit_price))
+            if quantity < p.quantity and quantity * p.limit_price < (
+                self.settings.backtest_min_order_aud
+            ):
+                break  # weaker names wait too, so cash is kept for this one
+            send.append(p.model_copy(update={"quantity": quantity}))
+            cash -= quantity * p.limit_price
+            if quantity < p.quantity:
+                break
+        return Decision(proposals=tuple(send))

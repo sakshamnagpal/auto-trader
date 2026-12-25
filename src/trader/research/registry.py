@@ -194,12 +194,22 @@ def trials(conn: duckdb.DuckDBPyConnection, family: str | None = None) -> list[R
 
 
 def family_deflated_sharpe(
-    conn: duckdb.DuckDBPyConnection, family: str, returns: Sequence[float]
+    conn: duckdb.DuckDBPyConnection,
+    family: str,
+    returns: Sequence[float],
+    *,
+    also_count: Sequence[str] = (),
 ) -> tuple[float, int]:
     """Deflated Sharpe of `returns` against the logged trials in `family` that have a
     Sharpe ratio. Log the trial first, so it counts itself. Runs of an identical
-    config are one trial, with the Sharpe ratio of the latest run. Returns (DSR, N)."""
-    latest = {t.config_hash: t.sharpe for t in trials(conn, family) if t.sharpe is not None}
+    config are one trial, with the Sharpe ratio of the latest run. `also_count` names
+    other families whose trials led to this one. Returns (DSR, N)."""
+    latest = {
+        t.config_hash: t.sharpe
+        for f in (family, *also_count)
+        for t in trials(conn, f)
+        if t.sharpe is not None
+    }
     sharpes = sorted(latest.values())  # a fixed order, so sums do not vary
     return deflated_sharpe_from_returns(returns, sharpes), max(1, len(sharpes))
 

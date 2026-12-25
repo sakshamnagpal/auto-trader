@@ -451,6 +451,21 @@ issues:
       - [ ] Tests on synthetic data: a demerger, a rights issue, both together, and a foreign-currency dividend
       - [ ] The audit is run again and the remaining findings are explained
 
+  - key: M2-18
+    title: "Signal gate backtests lose buys to unsettled cash"
+    milestone: "M2 Quant baseline"
+    labels: ["agent-ready", "type:bug", "area:backtest"]
+    depends_on: ["M2-4"]
+    body: |
+      The signal gate backtests send sells and buys on the same monthly rebalance day, but sale proceeds settle after two trading days. Buys that settled cash cannot fund are dropped until the next month, and buys are sent in alphabetical order. The naive baseline (#15) had the same fault. Net return and alpha are gate conditions (ADR 0011), so gate results may change.
+
+      **Acceptance criteria**
+      - [ ] `TopNStrategy` uses `TargetRebalancer` (added in #15): unfinished orders are sent again on the following days, highest-ranked names first
+      - [ ] The trial parameters record the change, so new runs count as new trials
+      - [ ] A test shows that no buy is lost to unsettled cash and that ticker order does not decide which names are bought
+      - [ ] The signal report is run again on the stored data, and the PR shows gate results before and after
+      - [ ] If a signal's gate result changes, `ALPHA_FEATURES` is left alone and the owner decides
+
   - key: M2-12
     title: "Signal gate: require positive alpha and a positive IC in both halves"
     milestone: "M2 Quant baseline"

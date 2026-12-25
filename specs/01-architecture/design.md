@@ -501,6 +501,16 @@ Every run writes a `research_trials` row (family = strategy name unless `Backtes
 | Full agent | Full alpha plus Portfolio Manager review and Risk Reviewer vetoes |
 | References | ASX 200 Accumulation Index; buy-and-hold of the initial universe |
 
+**Baseline report (issue #15).** `uv run trader-baseline-report` runs the first two variants and the buy-and-hold reference over one window and writes `reports/baseline/<date>/`: a markdown report, SVG charts, `summary.json` and `daily.csv`.
+
+- **Window:** from the first month in which the alpha model can be fitted to the day before the holdout. The weights are walk-forward (section 10.4). The choice of features is not, and the report says so.
+- **Naive momentum** sends unfinished orders again on the days after a rebalance, strongest momentum first, as sale proceeds settle (`TargetRebalancer`). Without this, buys that settled cash could not fund on the first day were lost for a month.
+- **Price-only alpha** calls the constructor on the first trading day of each month. On other days it calls it only to finish deferred orders or to leave a stock that dropped out of the universe.
+- **Buy and hold** buys the first day's universe at equal weight, retries unfilled names for 5 days, and never trades again. `BACKTEST_MIN_ORDER_AUD` is 0 for this run, because each position is smaller than the usual minimum.
+- **Comparison:** variants are compared on active returns, with block bootstrap intervals (section 12.3).
+- **Trials:** the two variants share the family `baseline`; the reference has its own. Their deflated Sharpe also counts the signal gate's trials, because the gate chose the features.
+- **Nightly check:** `uv run trader-baseline-nightly` runs the same report on an invented dataset stored in `backtest/nightly/`, with fixed settings, and fails when any metric moves by more than `BASELINE_DRIFT_TOLERANCE`. A change that is meant to move results is accepted with `--update`, and the new `expected.json` is reviewed in the pull request.
+
 ## 13. Learning loop [A2]
 
 The Research Analyst learns from trades and outcomes and looks for new patterns. It is a researcher, not a trader: it can observe, propose and test, but only a human can change what the system trades. Rationale and alternatives: ADR 0006.

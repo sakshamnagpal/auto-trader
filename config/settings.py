@@ -171,6 +171,9 @@ class Settings(BaseSettings):
     confidence_level: float = Field(default=0.95, gt=0, lt=1)
     # trader-reproduce: largest absolute difference allowed in any metric (issue #56)
     reproduce_tolerance: float = Field(default=1e-9, ge=0)
+    # Naive baseline (design 12.7) and the nightly check on it (issue #15)
+    baseline_top_n: int = Field(default=15, gt=0)
+    baseline_drift_tolerance: float = Field(default=1e-6, ge=0)
 
     # Data-quality gate (FR-DATA-5)
     # A recorded split explains a raw move only when close/prev x ratio is within
