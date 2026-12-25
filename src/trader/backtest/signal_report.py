@@ -19,7 +19,9 @@ For every ranking signal (`<signal>.z`, as the alpha model will use it):
    stored in `signal_gates` with its date.
 
 The IC run writes one `research_trials` row (family `signal_ic`); each gate
-backtest writes its own (family `gate:<signal>`). The holdout is never opened, so a
+backtest writes its own, all in the family `signal_gate`. Once all are logged, the
+deflated Sharpe ratio of each is computed against that family and stored. It is
+reported only, not a gate condition (ADR 0011). The holdout is never opened, so a
 window reaching into it raises HoldoutError.
 """
 
@@ -40,9 +42,10 @@ import duckdb
 from pydantic import BaseModel, ConfigDict
 
 from config.settings import Settings, get_settings
+from trader.backtest import metrics as m
 from trader.backtest.engine import BacktestConfig, decision_time, run_backtest
 from trader.backtest.ic import CrossSection, SignalIc, analyse, half_window_ics
-from trader.backtest.result import Interval
+from trader.backtest.result import BacktestResult, Interval
 from trader.backtest.strategy import Decision, StrategyContext, orders_for_target_weights
 from trader.data.accessors import rebalance_date
 from trader.data.corrections import correction_note
@@ -50,7 +53,12 @@ from trader.data.signal_gates import record_gate
 from trader.data.store import connect, migrate
 from trader.observability.logging import configure_logging, get_logger
 from trader.research.data import ResearchData
-from trader.research.registry import config_hash, record_trial
+from trader.research.registry import (
+    config_hash,
+    family_deflated_sharpe,
+    record_trial,
+    store_deflated_sharpe,
+)
 from trader.schemas import SignalGate, Universe
 from trader.signals.compute import RANKING_SIGNALS, Z_SUFFIX, compute_quant_signals
 from trader.signals.inputs import load_signal_inputs
@@ -60,6 +68,7 @@ log = get_logger(__name__)
 
 HORIZONS = (1, 5, 21)
 REPORT_ROOT = Path("reports/signals")
+GATE_FAMILY = "signal_gate"
 
 
 class SignalReportConfig(BaseModel):
@@ -96,6 +105,15 @@ class SignalReportConfig(BaseModel):
         return self.model_dump(mode="json")
 
 
+class DeflatedSharpe(BaseModel):
+    """A deflated Sharpe ratio and the number of distinct trials behind it."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    value: float
+    n_trials: int
+
+
 class SignalReport(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -107,6 +125,7 @@ class SignalReport(BaseModel):
     gates: tuple[SignalGate, ...]
     alpha_intervals: dict[str, Interval | None]  # by signal, at the settings confidence
     confidence_level: float
+    deflated_sharpes: dict[str, DeflatedSharpe | None]  # by signal, reported only
     backfilled_sectors: tuple[str, ...]
     caveats: tuple[str, ...]
 
@@ -357,6 +376,7 @@ def run_signal_report(
     )
     gates = []
     alpha_intervals: dict[str, Interval | None] = {}
+    backtests: dict[str, BacktestResult] = {}
     for r in results:
         bt = run_backtest(
             conn,
@@ -366,6 +386,7 @@ def run_signal_report(
                 params={"signal": r.signal, "top_n": cfg.gate_top_n, "rebalance": "monthly"},
                 start=cfg.start,
                 end=cfg.end,
+                family=GATE_FAMILY,
             ),
             data=data,
             settings=s,
@@ -384,6 +405,7 @@ def run_signal_report(
             min_tstat=cfg.gate_min_tstat,
         )
         alpha_intervals[r.signal] = bt.metrics.alpha_ci
+        backtests[r.signal] = bt
         gate = SignalGate(
             gate_id=str(uuid.uuid4()),
             signal=r.signal,
@@ -405,6 +427,7 @@ def run_signal_report(
         )
         record_gate(conn, gate)
         gates.append(gate)
+    deflated = {name: _deflate(conn, bt) for name, bt in backtests.items()}
     caveats = [
         "Signals are the standardised z-scores the alpha model uses; sector-neutral "
         "where design 10.1 says so.",
@@ -431,9 +454,21 @@ def run_signal_report(
         gates=tuple(gates),
         alpha_intervals=alpha_intervals,
         confidence_level=s.confidence_level,
+        deflated_sharpes=deflated,
         backfilled_sectors=tuple(sorted(backfilled)),
         caveats=tuple(caveats),
     )
+
+
+def _deflate(conn: duckdb.DuckDBPyConnection, bt: BacktestResult) -> DeflatedSharpe | None:
+    """Deflated Sharpe of one gate backtest against every gate trial, stored with it.
+    Call it once all backtests of the run are logged. None without a Sharpe ratio."""
+    if bt.metrics.sharpe is None:
+        return None
+    returns = m.daily_returns([float(p.equity) for p in bt.equity])
+    value, n_trials = family_deflated_sharpe(conn, GATE_FAMILY, returns)
+    store_deflated_sharpe(conn, bt.trial_id, value, n_trials)
+    return DeflatedSharpe(value=value, n_trials=n_trials)
 
 
 def _window_tickers(sections: Sequence[CrossSection]) -> set[str]:
@@ -517,6 +552,22 @@ def render_markdown(report: SignalReport) -> str:
     ]
     for g in report.gates:
         lines += _condition_rows(report, g)
+    lines += [
+        "",
+        "### Deflated Sharpe ratio",
+        "",
+        "The probability that the true Sharpe ratio beats the best expected from this many "
+        "unskilled trials. All signal gate backtests are counted together. Reported only; "
+        "it is not a gate condition.",
+        "",
+        "| Signal | Deflated Sharpe | Trials |",
+        "| --- | --- | --- |",
+    ]
+    for g in report.gates:
+        d = report.deflated_sharpes.get(g.signal)
+        lines.append(
+            f"| `{g.signal}` | {_fmt(d.value if d else None)} | {d.n_trials if d else 'n/a'} |"
+        )
     head = " | ".join(f"{h}d mean IC (t)" for h in horizons)
     lines += [
         "",

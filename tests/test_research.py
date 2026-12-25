@@ -15,6 +15,7 @@ import duckdb
 import pytest
 
 from config.settings import Settings
+from trader.data.migrations import MIGRATIONS
 from trader.data.store import connect, migrate
 from trader.research.data import ResearchData
 from trader.research.registry import (
@@ -26,6 +27,7 @@ from trader.research.registry import (
     holdout_openings,
     holdout_window,
     record_trial,
+    store_deflated_sharpe,
     trials,
 )
 from trader.research.stats import (
@@ -425,3 +427,81 @@ def test_every_opening_is_logged(conn: duckdb.DuckDBPyConnection) -> None:
     for _ in range(2):
         ResearchData.open_holdout(conn, CONFIG, "again", code_commit="x", settings=SETTINGS)
     assert len(holdout_openings(conn, CONFIG)) == 2
+
+
+def _trial(
+    conn: duckdb.DuckDBPyConnection, config: dict[str, object], sr: float, at: datetime = NOW
+) -> str:
+    return record_trial(
+        conn,
+        config,
+        {},
+        date(2011, 1, 1),
+        date(2020, 1, 1),
+        family="f",
+        sharpe=sr,
+        n_obs=600,
+        code_commit="x",
+        settings=SETTINGS,
+        now=at,
+    ).trial_id
+
+
+def test_a_repeated_config_is_one_trial_with_its_latest_sharpe(
+    conn: duckdb.DuckDBPyConnection,
+) -> None:
+    rng = random.Random(9)
+    returns = [rng.gauss(0.0006, 0.01) for _ in range(600)]
+    _trial(conn, {"a": 1}, 0.30)
+    _trial(conn, {"a": 2}, 0.02)
+    _trial(conn, {"a": 1}, 0.04, NOW + timedelta(days=1))
+    assert len(trials(conn, "f")) == 3  # every run stays in the registry
+    dsr, n = family_deflated_sharpe(conn, "f", returns)
+    assert n == 2
+    assert dsr == pytest.approx(deflated_sharpe_from_returns(returns, [0.02, 0.04]))
+
+
+def test_deflated_sharpe_does_not_depend_on_the_order_of_trials() -> None:
+    rng = random.Random(9)
+    returns = [rng.gauss(0.0006, 0.01) for _ in range(600)]
+    sharpes = [0.1, 0.034, 0.0388, 0.0454, 0.0178]
+    results = set()
+    for order in (sharpes, sharpes[::-1], [*sharpes[2:], *sharpes[:2]]):
+        c = connect(Path(":memory:"))
+        migrate(c)
+        for sr in order:
+            _trial(c, {"sr": sr}, sr)
+        results.add(family_deflated_sharpe(c, "f", returns))
+        c.close()
+    assert len(results) == 1
+
+
+def test_deflated_sharpe_is_stored_with_its_trial(conn: duckdb.DuckDBPyConnection) -> None:
+    trial_id = _trial(conn, {"a": 1}, 0.04)
+    before = trials(conn, "f")[0]
+    assert before.deflated_sharpe is None and before.n_trials is None
+    store_deflated_sharpe(conn, trial_id, 0.91, 4)
+    after = trials(conn, "f")[0]
+    assert (after.deflated_sharpe, after.n_trials) == (0.91, 4)
+    assert after.model_copy(update={"deflated_sharpe": None, "n_trials": None}) == before
+    with pytest.raises(ValueError, match="unknown trial"):
+        store_deflated_sharpe(conn, "nope", 0.5, 1)
+
+
+def test_old_gate_trials_move_to_the_shared_family() -> None:
+    c = connect(Path(":memory:"))
+    migrate(c, MIGRATIONS[:8])
+    for i, family in enumerate(("gate:low_vol", "gate:rev_5d", "signal_ic", "naive")):
+        c.execute(
+            "INSERT INTO research_trials VALUES (?, ?, 'h', '{}', 'x', '2015-01-01', "
+            "'2020-01-01', 0.01, 10, '{}', NULL, ?)",
+            [str(i), family, NOW],
+        )
+    migrate(c)
+    assert {t.trial_id: t.family for t in trials(c)} == {
+        "0": "signal_gate",
+        "1": "signal_gate",
+        "2": "signal_ic",
+        "3": "naive",
+    }
+    c.close()

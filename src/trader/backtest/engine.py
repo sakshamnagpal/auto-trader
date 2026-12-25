@@ -24,8 +24,9 @@ Everything is read through `ResearchData` at the decision time, so the holdout
 rules and point-in-time filters apply. Prices are loaded once per ticker and then
 filtered by `available_at` each day, which is the accessor's own rule.
 
-Every run writes one `research_trials` row (family = strategy name) and then the
-deflated Sharpe ratio against all trials in that family. Given the same data,
+Every run writes one `research_trials` row (family = strategy name unless `family` is
+set), then stores the deflated Sharpe ratio against the distinct configurations in
+that family. Given the same data,
 config and seed, results are identical apart from the trial id.
 """
 
@@ -61,7 +62,11 @@ from trader.data.accessors import MARKET_TZ, rebalance_date
 from trader.data.corrections import correction_note
 from trader.fills import limit_fill_price
 from trader.research.data import ResearchData
-from trader.research.registry import family_deflated_sharpe, record_trial
+from trader.research.registry import (
+    family_deflated_sharpe,
+    record_trial,
+    store_deflated_sharpe,
+)
 from trader.research.stats import sharpe as per_period_sharpe
 from trader.schemas import (
     CostBreakdown,
@@ -81,8 +86,9 @@ _ZERO = Decimal(0)
 
 
 class BacktestConfig(BaseModel):
-    """One backtest run. `strategy` names the trial family; `params` are the
-    strategy's own parameters, recorded in the trial registry."""
+    """One backtest run. `params` are the strategy's own parameters, recorded in the
+    trial registry. `family` groups trials for the deflated Sharpe ratio (default: the
+    strategy name); it does not change the result, so it is not part of the config."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -92,6 +98,11 @@ class BacktestConfig(BaseModel):
     end: date
     initial_capital: Decimal | None = Field(default=None, gt=0)
     seed: int = 0
+    family: str | None = Field(default=None, min_length=1)
+
+    @property
+    def trial_family(self) -> str:
+        return self.family or self.strategy
 
 
 def decision_time(day: date, settings: Settings) -> datetime:
@@ -869,10 +880,10 @@ def _finish(
     trial = record_trial(
         conn,
         record,
-        metrics.model_dump(mode="json", exclude={"fill_by_bucket"}),
+        metrics.model_dump(mode="json", exclude={"fill_by_bucket", "deflated_sharpe", "n_trials"}),
         calendar[0],
         last,
-        family=config.strategy,
+        family=config.trial_family,
         sharpe=daily_sharpe,
         n_obs=len(returns),
         holdout_log_id=data.holdout_log_id,
@@ -881,7 +892,8 @@ def _finish(
         settings=s,
     )
     if daily_sharpe is not None:
-        dsr, n_trials = family_deflated_sharpe(conn, config.strategy, returns)
+        dsr, n_trials = family_deflated_sharpe(conn, config.trial_family, returns)
+        store_deflated_sharpe(conn, trial.trial_id, dsr, n_trials)
         metrics = metrics.model_copy(update={"deflated_sharpe": dsr, "n_trials": n_trials})
     caveats = _caveats(
         data,

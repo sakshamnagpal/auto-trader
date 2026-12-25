@@ -184,7 +184,9 @@ class SectorClassification(Contract):
 
 
 class ResearchTrial(Contract):
-    """One logged research backtest or hypothesis test (FR-EVAL-8)."""
+    """One logged research backtest or hypothesis test (FR-EVAL-8). The deflated
+    Sharpe ratio is filled in after logging, measured against the `n_trials` distinct
+    configurations of its family at that time."""
 
     trial_id: str
     family: str = Field(min_length=1)
@@ -198,6 +200,8 @@ class ResearchTrial(Contract):
     metrics: dict[str, Any]
     holdout_log_id: str | None = None
     created_at: AwareDatetime
+    deflated_sharpe: float | None = None
+    n_trials: int | None = Field(default=None, ge=1)
 
 
 class SignalGate(Contract):

@@ -142,7 +142,8 @@ def trials(conn: duckdb.DuckDBPyConnection, family: str | None = None) -> list[R
     """Logged trials, oldest first, optionally for one family."""
     rows = conn.execute(
         "SELECT trial_id, family, config_hash, config, code_commit, data_start, data_end, "
-        "sharpe, n_obs, metrics, holdout_log_id, created_at FROM research_trials "
+        "sharpe, n_obs, metrics, holdout_log_id, created_at, deflated_sharpe, n_trials "
+        "FROM research_trials "
         "WHERE ? IS NULL OR family = ? ORDER BY created_at, trial_id",
         [family, family],
     ).fetchall()
@@ -160,6 +161,8 @@ def trials(conn: duckdb.DuckDBPyConnection, family: str | None = None) -> list[R
             metrics=json.loads(r[9]),
             holdout_log_id=r[10],
             created_at=r[11],
+            deflated_sharpe=r[12],
+            n_trials=r[13],
         )
         for r in rows
     ]
@@ -168,10 +171,24 @@ def trials(conn: duckdb.DuckDBPyConnection, family: str | None = None) -> list[R
 def family_deflated_sharpe(
     conn: duckdb.DuckDBPyConnection, family: str, returns: Sequence[float]
 ) -> tuple[float, int]:
-    """Deflated Sharpe of `returns` against every logged trial in `family` that has a
-    Sharpe ratio. Log the trial first, so it counts itself. Returns (DSR, N)."""
-    sharpes = [t.sharpe for t in trials(conn, family) if t.sharpe is not None]
+    """Deflated Sharpe of `returns` against the logged trials in `family` that have a
+    Sharpe ratio. Log the trial first, so it counts itself. Runs of an identical
+    config are one trial, with the Sharpe ratio of the latest run. Returns (DSR, N)."""
+    latest = {t.config_hash: t.sharpe for t in trials(conn, family) if t.sharpe is not None}
+    sharpes = sorted(latest.values())  # a fixed order, so sums do not vary
     return deflated_sharpe_from_returns(returns, sharpes), max(1, len(sharpes))
+
+
+def store_deflated_sharpe(
+    conn: duckdb.DuckDBPyConnection, trial_id: str, value: float, n_trials: int
+) -> None:
+    """Save the deflated Sharpe ratio and the trial count it used with the trial."""
+    row = conn.execute(
+        "UPDATE research_trials SET deflated_sharpe = ?, n_trials = ? WHERE trial_id = ?",
+        [value, n_trials, trial_id],
+    ).fetchone()
+    if row is None or row[0] != 1:
+        raise ValueError(f"unknown trial {trial_id}")
 
 
 def log_holdout_opening(
