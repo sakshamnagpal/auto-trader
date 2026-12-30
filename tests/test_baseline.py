@@ -30,10 +30,10 @@ from trader.backtest.baseline_report import (
     yearly_returns,
 )
 from trader.backtest.charts import Line, line_chart, nice_ticks, spread
-from trader.backtest.engine import settings_snapshot
+from trader.backtest.engine import BacktestConfig, run_backtest, settings_snapshot
 from trader.backtest.reproduce import compare, reproduce
 from trader.backtest.result import OrderOutcome
-from trader.backtest.signal_report import GATE_FAMILY
+from trader.backtest.signal_report import GATE_FAMILY, TopNStrategy, signals_at
 from trader.backtest.strategies import (
     BUY_AND_HOLD,
     NAIVE,
@@ -41,7 +41,8 @@ from trader.backtest.strategies import (
     STRATEGY_SETTINGS,
     build_strategy,
 )
-from trader.backtest.strategy import StrategyContext, TargetRebalancer
+from trader.backtest.strategy import Decision, StrategyContext, TargetRebalancer
+from trader.data.accessors import get_universe
 from trader.data.store import connect, migrate
 from trader.research.data import ResearchData
 from trader.research.registry import family_deflated_sharpe, record_trial, trials
@@ -53,6 +54,7 @@ from trader.schemas import (
     TickerMarket,
     Universe,
 )
+from trader.signals.alpha_inputs import decision_at
 
 CLEAN = "a" * 40
 DATASET = Path(__file__).parent.parent / nightly.DIRECTORY
@@ -197,6 +199,39 @@ def test_alpha_trials_record_every_setting_they_read() -> None:
     read = {k for k in Settings.model_fields if k.startswith(("alpha_", "cov_", "construct_"))}
     assert read | {"signal_ic_min_names", "signal_reversal_days"} <= recorded.keys()
     assert "signal_gate_top_n" not in recorded
+
+
+def test_gate_backtest_buys_by_rank_and_loses_nothing_to_unsettled_cash(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #72: the signal gate's strategy trades like the naive baseline."""
+    conn, report = world
+    s = report.settings
+    strategy = TopNStrategy(conn, "mom_12_1", 12, s)
+    sent: list[list[str]] = []
+    decide = strategy.decide
+
+    def spy(ctx: StrategyContext) -> Decision:
+        decision = decide(ctx)
+        sent.append([p.ticker for p in decision.proposals])
+        return decision
+
+    monkeypatch.setattr(strategy, "decide", spy)
+    config = BacktestConfig(strategy="gate:test", start=report.start, end=report.end)
+    conn.execute("BEGIN TRANSACTION")  # the other tests count trials
+    try:
+        orders = run_backtest(conn, strategy, config, settings=s, code_commit=CLEAN).orders
+    finally:
+        conn.execute("ROLLBACK")
+    assert [o for o in orders if o.outcome is OrderOutcome.INSUFFICIENT_CASH] == []
+    names = [
+        t
+        for t in get_universe(conn, decision_at(report.start, s), size=s.universe_size).tickers
+        if t != "STW"
+    ]
+    z = signals_at(conn, names, decision_at(report.start, s), ["mom_12_1"], s).z["mom_12_1"]
+    ranked = sorted(z, key=lambda t: (-z[t], t))[:12]
+    assert sent[0] == ranked and ranked != sorted(ranked)
 
 
 # ---------------------------------------------------------------- trials

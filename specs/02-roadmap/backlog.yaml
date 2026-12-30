@@ -466,6 +466,27 @@ issues:
       - [ ] The signal report is run again on the stored data, and the PR shows gate results before and after
       - [ ] If a signal's gate result changes, `ALPHA_FEATURES` is left alone and the owner decides
 
+  - key: M2-19
+    title: "Baseline report: compare with index plus cash at the same risk"
+    milestone: "M2 Quant baseline"
+    labels: ["agent-ready", "type:feature", "area:backtest"]
+    depends_on: ["M2-4"]
+    body: |
+      The baseline report (#15) shows the price-only alpha model with lower risk than the index (volatility 12.5% against 15.0%) and an average lead of 1.4% a year that cannot be told apart from zero. Part of the lower risk is simple: the model held about 21% cash on average and favours low-volatility stocks. Holding part index fund and part cash also lowers risk. The report should show whether the model does better than that.
+
+      **Proposed definition**
+      - A fixed share in the index proxy and the rest in cash, with the share chosen so its volatility over the window equals the alpha model's.
+      - Cash earns nothing, as in the backtester. The report says so.
+      - The share uses the whole window, so it is known only in hindsight. The report says so. It is a yardstick, not a strategy that could have been run.
+
+      **Acceptance criteria**
+      - [ ] The baseline report has an index-plus-cash reference at the alpha model's volatility, and states the index share used
+      - [ ] The alpha model is compared with it on active returns, with a confidence interval
+      - [ ] It is computed from the proxy's daily returns and is not logged as a trial
+      - [ ] The nightly check covers it
+      - [ ] Tests: the volatilities match, and the share is capped at 100%
+      - [ ] The report is run again on the stored data
+
   - key: M2-12
     title: "Signal gate: require positive alpha and a positive IC in both halves"
     milestone: "M2 Quant baseline"
