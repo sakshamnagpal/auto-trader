@@ -487,6 +487,28 @@ issues:
       - [ ] Tests: the volatilities match, and the share is capped at 100%
       - [ ] The report is run again on the stored data
 
+  - key: M2-20
+    title: "Alpha model ignores its own universe settings when sampling ICs"
+    milestone: "M2 Quant baseline"
+    labels: ["agent-ready", "type:bug", "area:signals"]
+    depends_on: ["M2-13"]
+    body: |
+      The alpha model takes its information coefficient samples from the universe on each sample day. `observations_for_sample` in `src/trader/signals/alpha_inputs.py` calls `get_universe(conn, sample_as_of)` without passing its own settings, so the size, lookback and minimum observations come from the global settings instead. The rest of the backtest uses the settings of the run (`ResearchData.universe`).
+
+      **When it matters**
+      - `trader-reproduce` runs a trial with the settings recorded with it. If a `UNIVERSE_*` setting has changed since, the alpha weights are fitted on the new universe while the trades use the recorded one, so an old alpha trial may not reproduce.
+      - A backtest run with a changed `universe_size` passed in code fits its weights on the wrong universe.
+
+      **When it does not:** all alpha trials so far were run and recorded with the default universe settings, so no published result changes. The nightly check does not show the fault either: its dataset has only 30 names, so both sizes give the same universe.
+
+      Found while working on #56.
+
+      **Acceptance criteria**
+      - [ ] A failing test first: a universe size passed in settings changes which names enter the IC samples
+      - [ ] `observations_for_sample` passes `universe_size`, `universe_lookback_months` and `universe_min_observations` from its own settings
+      - [ ] Other calls to `get_universe` that have settings at hand are checked for the same fault
+      - [ ] The nightly check passes without a change to `expected.json`
+
   - key: M2-12
     title: "Signal gate: require positive alpha and a positive IC in both halves"
     milestone: "M2 Quant baseline"

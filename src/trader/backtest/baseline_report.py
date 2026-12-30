@@ -5,7 +5,8 @@
 
 Runs the naive momentum baseline, the price-only alpha model through the portfolio
 constructor, and a buy-and-hold of the initial universe over one window, and compares
-their daily returns with each other and with the index proxy. Writes
+their daily returns with each other, with the index proxy, and with a mix of the index
+proxy and cash that has the alpha model's volatility (issue #74). Writes
 `reports/baseline/<today>/`: `report.md`, `summary.json`, `daily.csv` and SVG charts.
 
 The alpha model is refitted each quarter on information coefficients whose return
@@ -19,6 +20,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import math
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -31,10 +33,11 @@ import duckdb
 import numpy as np
 
 from config.settings import RiskLimits, Settings, get_settings, load_risk_limits
-from trader.backtest.charts import COLOURS, Line, line_chart
+from trader.backtest.charts import COLOURS, MUTED, Line, line_chart
 from trader.backtest.engine import BacktestConfig, run_backtest
 from trader.backtest.metrics import (
     TRADING_DAYS,
+    annual_sharpe,
     bootstrap_intervals,
     daily_returns,
     information_ratio,
@@ -72,17 +75,21 @@ REPORT_ROOT = Path("reports/baseline")
 FAMILY = "baseline"
 REFERENCE_FAMILY = "reference"
 INDEX = "index"
+INDEX_AND_CASH = "index_and_cash"
 NAMES = {
     PRICE_ALPHA: "Price-only alpha",
     NAIVE: "Naive momentum",
     BUY_AND_HOLD: "Buy and hold",
     INDEX: "Index proxy",
+    INDEX_AND_CASH: "Index and cash",
 }
-COLOUR = dict(zip(NAMES, COLOURS, strict=True))
+# The mix is a yardstick made from the index, so it is grey
+COLOUR = dict(zip(NAMES, (*COLOURS, MUTED), strict=True))
 # (strategy, compared with). The first is the comparison the issue asks for.
 PAIRS = (
     (PRICE_ALPHA, NAIVE),
     (PRICE_ALPHA, INDEX),
+    (PRICE_ALPHA, INDEX_AND_CASH),
     (NAIVE, INDEX),
     (PRICE_ALPHA, BUY_AND_HOLD),
     (NAIVE, BUY_AND_HOLD),
@@ -118,6 +125,7 @@ class BaselineReport:
     deflated: dict[str, tuple[float, int]]
     comparisons: tuple[Comparison, ...]
     values: dict[str, tuple[float, ...]]  # daily value of each series, index included
+    index_share: float  # of the index and cash mix
     days: tuple[date, ...]
     note: str | None = None  # shown under the title
 
@@ -135,6 +143,15 @@ def first_fit_day(conn: duckdb.DuckDBPyConnection, end: date, settings: Settings
             if calendar[i] > exit_day:
                 return calendar[i]
     raise ValueError(f"not enough history before {end} to fit the alpha model")
+
+
+def index_and_cash(index: Sequence[float], target: Sequence[float]) -> tuple[float, list[float]]:
+    """The index share, at most 1, at which index plus cash has the volatility of
+    `target`, and the mix's daily returns. The share is held constant every day at no
+    cost, and cash earns nothing."""
+    index_sd = float(np.std(index, ddof=1))
+    share = min(1.0, float(np.std(target, ddof=1)) / index_sd) if index_sd else 1.0
+    return share, [share * v for v in index]
 
 
 def compare_returns(
@@ -226,6 +243,9 @@ def run_baselines(
     capital = float(s.backtest_initial_capital_aud)
     values[INDEX] = tuple(p.benchmark / first[0].benchmark * capital for p in first)
     returns = {name: daily_returns(v) for name, v in values.items()}
+    index_share, returns[INDEX_AND_CASH] = index_and_cash(returns[INDEX], returns[PRICE_ALPHA])
+    growth = np.cumprod([1.0, *(1 + v for v in returns[INDEX_AND_CASH])])
+    values[INDEX_AND_CASH] = tuple(float(v) for v in growth * capital)
 
     # The gate chose the alpha model's features, so its trials count as attempts too.
     deflated: dict[str, tuple[float, int]] = {}
@@ -254,6 +274,7 @@ def run_baselines(
         deflated=deflated,
         comparisons=tuple(compare_returns(a, b, returns[a], returns[b], s) for a, b in PAIRS),
         values=values,
+        index_share=index_share,
         days=tuple(p.date for p in first),
         note=note,
     )
@@ -297,6 +318,34 @@ def _verdict(c: Comparison) -> str:
     return f"{a} averaged {size} {word} than {b}, and the interval ({_ci(ci, _pct)}) excludes zero."
 
 
+def _same_risk(report: BaselineReport) -> list[str]:
+    """The comparison with index plus cash at the alpha model's volatility."""
+    share = report.index_share
+    c = next(c for c in report.comparisons if c.reference == INDEX_AND_CASH)
+    if share < 1:
+        match = "which gives it the same volatility as the price-only alpha model"
+    else:
+        match = (
+            "capped at 100% because the price-only alpha model was at least as volatile as "
+            "the index, so the two volatilities may differ"
+        )
+    return [
+        "## Against index plus cash at the same risk",
+        "",
+        "Holding part of the money in cash also lowers risk. This asks whether the alpha "
+        f"model did better than that. The mix holds {_pct(share)} in the index proxy and the "
+        f"rest in cash, {match}.",
+        "",
+        _verdict(c),
+        "",
+        "The share is set from the whole window, so it is known only in hindsight: this is a "
+        "yardstick, not a strategy that could have been run, and it is not logged as a trial. "
+        "Cash earns nothing, as in the backtests. The share is held constant every day with "
+        "no trading costs. The interval treats the share as known.",
+        "",
+    ]
+
+
 def _first_order(r: BacktestResult) -> str:
     return min(o.decided_on for o in r.orders).isoformat() if r.orders else "none"
 
@@ -325,25 +374,38 @@ def render_markdown(report: BaselineReport) -> str:
         "## Results after costs",
         "",
     ]
-    order = (PRICE_ALPHA, NAIVE, BUY_AND_HOLD, INDEX)
-    lines += ["| | " + " | ".join(NAMES[n] for n in order) + " |", "| --- " * 5 + "|"]
-    index = report.values[INDEX]
-    index_ret = np.asarray(daily_returns(index))
-    index_vol = float(index_ret.std(ddof=1)) * TRADING_DAYS**0.5
+    order = tuple(NAMES)
+    traded, untraded = order[:3], order[3:]
+    head = "| --- " * (len(order) + 1) + "|"
+    lines += ["| | " + " | ".join(NAMES[n] for n in order) + " |", head]
     any_run = runs[PRICE_ALPHA].metrics
-    index_sharpe = float(index_ret.mean()) * TRADING_DAYS / index_vol if index_vol else None
-    index_cagr = (index[-1] / index[0]) ** (1 / any_run.years) - 1
 
-    def row(label: str, get: Callable[[Metrics], str], index_value: str = "") -> None:
-        cells = [get(runs[n].metrics) for n in order[:3]]
-        lines.append(f"| {label} | " + " | ".join([*cells, index_value]) + " |")
+    def row(
+        label: str,
+        get: Callable[[Metrics], str],
+        other: Callable[[Sequence[float]], str] = lambda v: "",
+    ) -> None:
+        cells = [get(runs[n].metrics) for n in traded]
+        cells += [other(report.values[n]) for n in untraded]
+        lines.append(f"| {label} | " + " | ".join(cells) + " |")
 
-    row("Total return", lambda m: _pct(m.total_return), _pct(index[-1] / index[0] - 1))
-    row("Return a year", lambda m: _pct(m.cagr), _pct(index_cagr))
-    row("Volatility", lambda m: _pct(m.volatility), _pct(index_vol))
-    row("Sharpe ratio", lambda m: _num(m.sharpe), _num(index_sharpe))
+    def volatility(v: Sequence[float]) -> float:
+        return float(np.std(daily_returns(v), ddof=1)) * math.sqrt(TRADING_DAYS)
+
+    row("Total return", lambda m: _pct(m.total_return), lambda v: _pct(v[-1] / v[0] - 1))
+    row(
+        "Return a year",
+        lambda m: _pct(m.cagr),
+        lambda v: _pct(math.pow(v[-1] / v[0], 1 / any_run.years) - 1),
+    )
+    row("Volatility", lambda m: _pct(m.volatility), lambda v: _pct(volatility(v)))
+    row(
+        "Sharpe ratio",
+        lambda m: _num(m.sharpe),
+        lambda v: _num(annual_sharpe(np.asarray(daily_returns(v)))),
+    )
     row(f"Sharpe {level} interval", lambda m: _ci(m.sharpe_ci, _num))
-    row("Largest fall", lambda m: _pct(m.max_drawdown), _pct(max_drawdown(index)))
+    row("Largest fall", lambda m: _pct(m.max_drawdown), lambda v: _pct(max_drawdown(v)))
     row("Beta to index", lambda m: _num(m.beta))
     row("Alpha to index, a year", lambda m: _pct(m.alpha))
     row(f"Alpha {level} interval", lambda m: _ci(m.alpha_ci, _pct))
@@ -351,8 +413,8 @@ def render_markdown(report: BaselineReport) -> str:
     row("Costs a year", lambda m: _pct(m.cost_drag, 2))
     row("Orders sent", lambda m: str(m.orders_sent))
     row("Orders filled", lambda m: _pct(m.fill_rate))
-    firsts = [_first_order(runs[n]) for n in order[:3]]
-    lines.append("| First order | " + " | ".join([*firsts, ""]) + " |")
+    firsts = [_first_order(runs[n]) for n in traded] + [""] * len(untraded)
+    lines.append("| First order | " + " | ".join(firsts) + " |")
     lines += [
         "",
         "The Sharpe ratios use returns before subtracting a cash rate.",
@@ -390,6 +452,7 @@ def render_markdown(report: BaselineReport) -> str:
         "",
         "![Active](active.svg)",
         "",
+        *_same_risk(report),
         "## Deflated Sharpe ratio",
         "",
         "The probability that the true Sharpe ratio beats the best expected from this many "
@@ -405,7 +468,7 @@ def render_markdown(report: BaselineReport) -> str:
         lines.append(f"| {NAMES[n]} | {cells} |")
     by_year = {n: yearly_returns(report.days, report.values[n]) for n in order}
     lines += ["", "## Return by calendar year", ""]
-    lines += ["| Year | " + " | ".join(NAMES[n] for n in order) + " |", "| --- " * 5 + "|"]
+    lines += ["| Year | " + " | ".join(NAMES[n] for n in order) + " |", head]
     for year in by_year[INDEX]:
         cells = " | ".join(_pct(by_year[n][year]) for n in order)
         lines.append(f"| {year} | {cells} |")
@@ -424,7 +487,7 @@ def render_markdown(report: BaselineReport) -> str:
         caveats += [c for c in r.caveats if c not in caveats]
     lines += [f"- {c}" for c in caveats]
     lines += ["", "## Trials", ""]
-    for n in order[:3]:
+    for n in traded:
         command = f": `uv run trader-reproduce {runs[n].trial_id}`" if report.reproducible else ""
         lines.append(f"- {NAMES[n]}: `{runs[n].trial_id}`{command}")
     return "\n".join(lines) + "\n"
@@ -466,7 +529,7 @@ def charts(report: BaselineReport) -> dict[str, str]:
         "drawdown.svg": line_chart(
             "Fall from the previous peak",
             "Weekly closes, so the largest daily fall in the table can be deeper",
-            lines((PRICE_ALPHA, NAIVE, INDEX), _fall),
+            lines((PRICE_ALPHA, NAIVE, INDEX, INDEX_AND_CASH), _fall),
             lambda v: f"{v:.0%}",
         ),
         "active.svg": line_chart(
@@ -494,6 +557,7 @@ def summary(report: BaselineReport) -> dict[str, Any]:
     }
     return {
         "metrics": metrics,
+        "index_share": report.index_share,
         "comparisons": {
             f"{c.strategy}_vs_{c.reference}": comparison(c) for c in report.comparisons
         },

@@ -84,6 +84,27 @@
       "strategy": "price_alpha",
       "tracking_error": 0.060060045591575524
     },
+    "price_alpha_vs_index_and_cash": {
+      "active_return": 0.07268980863884991,
+      "active_return_ci": {
+        "high": 0.1916275058209429,
+        "low": -0.006815615115382664
+      },
+      "alpha": 0.08949587906340303,
+      "alpha_ci": {
+        "high": 0.2033005315434903,
+        "low": 0.01010572489723786
+      },
+      "beta": 0.871588794845294,
+      "information_ratio": 1.2393230154022434,
+      "information_ratio_ci": {
+        "high": 3.5407963360666797,
+        "low": -0.11089213831353849
+      },
+      "reference": "index_and_cash",
+      "strategy": "price_alpha",
+      "tracking_error": 0.05865283524590819
+    },
     "price_alpha_vs_naive_momentum": {
       "active_return": -0.08816623585036641,
       "active_return_ci": {
@@ -116,6 +137,7 @@
       "value": 0.9753872593363698
     }
   },
+  "index_share": 0.9599072247756636,
   "metrics": {
     "buy_and_hold": {
       "alpha": 0.07838328515400145,
