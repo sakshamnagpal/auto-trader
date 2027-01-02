@@ -499,7 +499,7 @@ Every run writes a `research_trials` row (family = strategy name unless `Backtes
 | Plus fundamentals | Price-only alpha plus the fundamental feature |
 | Full alpha | All gated features |
 | Full agent | Full alpha plus Portfolio Manager review and Risk Reviewer vetoes |
-| References | ASX 200 Accumulation Index; buy-and-hold of the initial universe |
+| References | ASX 200 Accumulation Index; index plus cash at the price-only alpha model's volatility; buy-and-hold of the initial universe |
 
 **Baseline report (issue #15).** `uv run trader-baseline-report` runs the first two variants and the buy-and-hold reference over one window and writes `reports/baseline/<date>/`: a markdown report, SVG charts, `summary.json` and `daily.csv`.
 
@@ -507,6 +507,7 @@ Every run writes a `research_trials` row (family = strategy name unless `Backtes
 - **Naive momentum** sends unfinished orders again on the days after a rebalance, strongest momentum first, as sale proceeds settle (`TargetRebalancer`). Without this, buys that settled cash could not fund on the first day were lost for a month.
 - **Price-only alpha** calls the constructor on the first trading day of each month. On other days it calls it only to finish deferred orders or to leave a stock that dropped out of the universe.
 - **Buy and hold** buys the first day's universe at equal weight, retries unfilled names for 5 days, and never trades again. `BACKTEST_MIN_ORDER_AUD` is 0 for this run, because each position is smaller than the usual minimum.
+- **Index plus cash** (issue #74) holds a fixed share in the index proxy, at most 100%, chosen so that its volatility over the window equals the price-only alpha model's. The rest is cash, which earns nothing. It shows whether the model does better than simply holding less of the index. The share is known only in hindsight, so this is a yardstick computed from the proxy's daily returns, not a backtest, and it is not logged as a trial.
 - **Comparison:** variants are compared on active returns, with block bootstrap intervals (section 12.3).
 - **Trials:** the two variants share the family `baseline`; the reference has its own. Their deflated Sharpe also counts the signal gate's trials, because the gate chose the features.
 - **Nightly check:** `uv run trader-baseline-nightly` runs the same report on an invented dataset stored in `backtest/nightly/`, with fixed settings, and fails when any metric moves by more than `BASELINE_DRIFT_TOLERANCE`. A change that is meant to move results is accepted with `--update`, and the new `expected.json` is reviewed in the pull request.

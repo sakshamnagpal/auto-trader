@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import shutil
 from collections.abc import Iterator
+from dataclasses import replace
 from datetime import date, datetime, time
 from decimal import Decimal
 from itertools import pairwise
@@ -20,10 +21,14 @@ import pytest
 from config.settings import Settings
 from trader.backtest import nightly
 from trader.backtest.baseline_report import (
+    INDEX,
+    INDEX_AND_CASH,
     BaselineReport,
     compare_returns,
     first_fit_day,
+    index_and_cash,
     main,
+    render_markdown,
     run_baselines,
     summary,
     write_report,
@@ -31,6 +36,7 @@ from trader.backtest.baseline_report import (
 )
 from trader.backtest.charts import Line, line_chart, nice_ticks, spread
 from trader.backtest.engine import BacktestConfig, run_backtest, settings_snapshot
+from trader.backtest.metrics import daily_returns
 from trader.backtest.reproduce import compare, reproduce
 from trader.backtest.result import OrderOutcome
 from trader.backtest.signal_report import GATE_FAMILY, TopNStrategy, signals_at
@@ -289,6 +295,48 @@ def test_comparison_uses_the_difference_series() -> None:
     assert c.active_return_ci is not None
     assert 0 < c.active_return_ci.low < c.active_return < c.active_return_ci.high
     assert c.beta == pytest.approx(1.0, abs=0.02)
+
+
+def test_index_and_cash_matches_the_target_volatility() -> None:
+    index = [float(v) for v in np.random.default_rng(5).normal(0.0004, 0.01, 750)]
+    target = [0.5 * v for v in np.random.default_rng(6).normal(0.0002, 0.01, 750)]
+    share, mix = index_and_cash(index, target)
+    assert 0 < share < 1
+    assert np.std(mix, ddof=1) == pytest.approx(np.std(target, ddof=1))
+    assert mix == pytest.approx([share * v for v in index])  # cash earns nothing
+
+
+def test_index_share_is_capped_at_all_index() -> None:
+    index = [0.01, -0.01, 0.02, -0.02]
+    assert index_and_cash(index, [3 * v for v in index]) == (1.0, index)
+    # an index that never moves cannot be scaled to any volatility
+    assert index_and_cash([0.0] * 4, index) == (1.0, [0.0] * 4)
+    assert index_and_cash(index, [0.0] * 4)[0] == 0.0
+
+
+def test_report_compares_alpha_with_index_and_cash(world: World) -> None:
+    conn, report = world
+    alpha = daily_returns(report.values[PRICE_ALPHA])
+    index = daily_returns(report.values[INDEX])
+    mix = daily_returns(report.values[INDEX_AND_CASH])
+    share = report.index_share
+    assert share == pytest.approx(min(1.0, np.std(alpha) / np.std(index)))
+    assert mix == pytest.approx([share * v for v in index])
+    (c,) = [c for c in report.comparisons if c.reference == INDEX_AND_CASH]
+    assert c.strategy == PRICE_ALPHA and c.active_return_ci is not None
+    assert c.active_return == pytest.approx(float(np.mean(np.subtract(alpha, mix))) * 252)
+    # a yardstick, not an attempt: no trial, no run
+    assert INDEX_AND_CASH not in report.runs
+    assert all(t.config["strategy"] != INDEX_AND_CASH for t in trials(conn))
+    assert summary(report)["index_share"] == share
+
+
+def test_report_states_the_index_share_and_when_it_is_capped(world: World) -> None:
+    _, report = world
+    text = render_markdown(replace(report, index_share=0.834))
+    assert "83.4% in the index proxy" in text and "hindsight" in text
+    assert "Cash earns nothing" in text and "capped" not in text
+    assert "capped at 100%" in render_markdown(replace(report, index_share=1.0))
 
 
 def test_yearly_returns_compound_to_the_total() -> None:
