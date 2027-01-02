@@ -397,6 +397,26 @@ def test_collected_observations_respect_the_embargo(conn: duckdb.DuckDBPyConnect
     assert date(2024, 3, 1) in one_day_later
 
 
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"universe_size": 4},  # fewer than signal_ic_min_names
+        {"universe_min_observations": 100},  # more bars than three months hold
+        # 30 bars fit in the default three months, but not in one
+        {"universe_min_observations": 30, "universe_lookback_months": 1},
+    ],
+)
+def test_samples_use_the_universe_of_their_own_settings(
+    conn: duckdb.DuckDBPyConnection, change: dict[str, int]
+) -> None:
+    """Issue #76: these came from the global settings instead."""
+    params = AlphaParams.from_settings(S)
+    t = at(date(2024, 4, 1))
+    assert collect_ic_observations(conn, t, params, S)[date(2024, 2, 1)]
+    changed = S.model_copy(update=change)
+    assert collect_ic_observations(conn, t, params, changed)[date(2024, 2, 1)] == []
+
+
 def test_fit_ignores_prices_after_the_embargo(conn: duckdb.DuckDBPyConnection) -> None:
     """t is the exit day of the 2024-03 sample. Changing every price dated on or after
     t leaves the fit at t unchanged, so no return window ending on t is used."""
