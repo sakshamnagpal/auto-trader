@@ -499,7 +499,7 @@ issues:
       - `trader-reproduce` runs a trial with the settings recorded with it. If a `UNIVERSE_*` setting has changed since, the alpha weights are fitted on the new universe while the trades use the recorded one, so an old alpha trial may not reproduce.
       - A backtest run with a changed `universe_size` passed in code fits its weights on the wrong universe.
 
-      **When it does not:** all alpha trials so far were run and recorded with the default universe settings, so no published result changes. The nightly check does not show the fault either: its dataset has only 30 names, so both sizes give the same universe.
+      **When it does not:** all alpha trials so far were run and recorded with the default universe settings, so no published result changes. The nightly check is affected: its dataset has 31 stocks and its universe size is 30, so until early 2023 the weights are fitted on one stock too many, and the expected alpha results include the fault.
 
       Found while working on #56.
 
@@ -507,7 +507,7 @@ issues:
       - [ ] A failing test first: a universe size passed in settings changes which names enter the IC samples
       - [ ] `observations_for_sample` passes `universe_size`, `universe_lookback_months` and `universe_min_observations` from its own settings
       - [ ] Other calls to `get_universe` that have settings at hand are checked for the same fault
-      - [ ] The nightly check passes without a change to `expected.json`
+      - [ ] The nightly `expected.json` is updated, and only numbers that depend on the alpha model move
 
   - key: M2-12
     title: "Signal gate: require positive alpha and a positive IC in both halves"
