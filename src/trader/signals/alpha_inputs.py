@@ -107,7 +107,14 @@ def observations_for_sample(
     day, entry, exit_ = calendar[i], calendar[i + 1], calendar[i + h]
     sample_as_of = decision_at(day, settings)
     proxy = settings.market_proxy_ticker
-    names = [t for t in get_universe(conn, sample_as_of).tickers if t != proxy]
+    universe = get_universe(
+        conn,
+        sample_as_of,
+        size=settings.universe_size,
+        lookback_months=settings.universe_lookback_months,
+        min_observations=settings.universe_min_observations,
+    )
+    names = [t for t in universe.tickers if t != proxy]
     if len(names) < params.ic_min_names:
         return []
     inputs = load_signal_inputs(
